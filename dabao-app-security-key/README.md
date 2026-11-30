@@ -10,6 +10,28 @@ one or the other.
 **Test accounts only.** The test board is in developer mode, where anyone holding it can load another
 program and read its secrets.
 
+## It works on a real board
+
+Tested on one dabao with firmware 0.1.1, in Chrome on Windows 11, which lists the board as
+"HID-compliant fido":
+
+* On [webauthn.io](https://webauthn.io), a public WebAuthn test site: registered, then logged in, each
+  after a touch on `PB1`.
+* In [WebAuth](https://testnet.webauth.com), the XPR Network wallet, on the test network: at sign-up,
+  device type "Yubikey" (WebAuth's name for any USB security key), touched `PB1`. WebAuth made the
+  account `dabaotest` with the dabao's key as its only active key, a WebAuthn key
+  (`PUB_WA_2HNkypjakF9iCDVpkTeNpcufNMQ3jdfBAvMZnpu5YYY7UBH5k5DJi6Bth7Hperndkj4H6kPELXNMB6D`).
+* A transaction approved with a touch and checked by the chain: a faucet claim signed by
+  `dabaotest@active`,
+  [`bd36d65f…36f315be`](https://testnet.explorer.xprnetwork.org/transaction/bd36d65f71f88523c3ffb72f8f5d1059fb9d6d4bf77be17d05ee4beb36f315be),
+  block 419028178. The account received 1000 test XPR.
+
+The key's own log (see "Looking at a running key") showed each request waiting for the touch and then
+done: 5 signatures in that session.
+
+Not tested: another browser or operating system, a second board, a WebAuth account on the main network
+(don't: see the top of this page), what happens after the counter's first 64 logins.
+
 ## What it does
 
 * It shows up as a standard USB security key. Windows lists it as "HID-compliant fido".
@@ -103,6 +125,16 @@ Windows doesn't let ordinary programs open a FIDO device, so the key also answer
 | `reboot` | restarts the chip into its bootloader, to load other firmware without pressing a button |
 
 The console can't make the key sign anything.
+
+## A USB detail worth knowing
+
+A reply longer than one 64-byte report has to be sent slowly. xous-core's USB service
+(`services/usb-bao1x/src/hw.rs`) hands each report to the endpoint without checking that the one before
+has left, and ignores the error if it hasn't, so the report is lost. A U2F registration reply is 14
+reports. Firmware 0.1.0 sent them back to back: the key signed, and Windows refused the registration four
+times out of four ("Couldn't complete sign-in"). 0.1.1 waits 20 ms between reports and the same
+registration passed the first time. The cause was not confirmed by looking at the USB traffic; the fix
+is what the evidence is.
 
 ## Limits
 
