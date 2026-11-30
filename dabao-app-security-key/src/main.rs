@@ -179,6 +179,11 @@ mod console {
     }
 }
 
+/// Time left between two reports of one reply, for the host to collect the
+/// first: several of its polling intervals.
+#[cfg(target_os = "xous")]
+const REPORT_GAP: std::time::Duration = std::time::Duration::from_millis(20);
+
 #[cfg(target_os = "xous")]
 fn serve(mut front: Front) -> ! {
     let usb = usb_bao1x::UsbHid::new();
@@ -191,7 +196,14 @@ fn serve(mut front: Front) -> ! {
                 continue;
             }
         };
-        for packet in front.report(&report) {
+        for (i, packet) in front.report(&report).into_iter().enumerate() {
+            // The USB service hands a report to the endpoint without checking
+            // that the one before has left, and drops it if it hasn't. A reply
+            // of many reports (a registration is 14) has to be paced, or the
+            // host gets a message with holes in it.
+            if i > 0 {
+                std::thread::sleep(REPORT_GAP);
+            }
             if let Err(e) = usb.u2f_send(usb_bao1x::RawFidoReport { packet }) {
                 note(format!("FIDO send: {e:?}"));
                 break;
