@@ -701,6 +701,31 @@ function meter() {
   })();
 }
 
+// The ready-made signer files of release signer-v0.5.0, by SHA-256.
+export const FIRMWARE = {
+  "loader.uf2": "860561c3bc44087abd05f74daa8281c7286e31034d338bc0365a87ddb8816c32",
+  "xous.uf2": "99ac1b9bfc3014ec12c8e9b38af068d70dcf3a64893aa082bd08c4a4bc1ab936",
+  "apps.uf2": "fdd80b198106f7e2a8120e2ac5740b5895ca9f1e1a1d206a3fe4e3b5d3959296",
+};
+
+// Fingerprint the chosen files in the browser and compare. A file is recognised by its content,
+// whatever it is called, so a renamed download ("apps (1).uf2") still checks out.
+async function checkFiles(files) {
+  const lines = [], seen = new Set();
+  for (const f of files) {
+    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, "0")).join("");
+    const known = Object.keys(FIRMWARE).find(k => FIRMWARE[k] === hash);
+    if (known) seen.add(known);
+    lines.push(known
+      ? `<span class="ok">✓ ${esc(f.name)}</span> is the published ${esc(known)}`
+      : `<span class="bad">✗ ${esc(f.name)}</span> is not one of the published files. Don't install it. <span class="mono">${hash.slice(0, 16)}…</span>`);
+  }
+  const missing = Object.keys(FIRMWARE).filter(k => !seen.has(k));
+  if (files.length) lines.push(missing.length ? `Still to check: ${missing.join(", ")}.` : `<span class="ok">All three files check out.</span> Copy them in this order: loader, xous, apps.`);
+  setOut("f-out", lines.join("\n"));
+  log(`file check: ${seen.size} of 3 published files recognised`);
+}
+
 function guard(fn) {
   return async () => { try { await fn(); } catch (e) { log(`error: ${e.message}`); } };
 }
@@ -719,6 +744,7 @@ $("b-theme").onclick = () => theme(document.documentElement.dataset.theme === "l
 $("chip-addr").onclick = () => navigator.clipboard.writeText(address).then(() => {
   $("chip-addr").textContent = "Copied"; setTimeout(() => $("chip-addr").textContent = shorten(address, 4), 1200);
 }).catch(() => {});
+$("f-check").onchange = e => checkFiles([...e.target.files]).catch(err => log(`file check: ${err.message}`));
 $("b-sim").onclick = guard(simulate);
 $("b-sign-msg").onclick = guard(signMessage);
 $("b-sign-tx").onclick = guard(signTx);
@@ -769,4 +795,4 @@ export function selfTest() {
   return out;
 }
 // For tests in the console: the encoders are pure functions.
-window.dabao = { PIN_FUNCTIONS, cborEncode, cborDecode, customRequest, signRequest, Tag, hexlify, parseAudit, checkAudit, KNOWN_BUILDS, selfTest };
+window.dabao = { PIN_FUNCTIONS, FIRMWARE, checkFiles, cborEncode, cborDecode, customRequest, signRequest, Tag, hexlify, parseAudit, checkAudit, KNOWN_BUILDS, selfTest };

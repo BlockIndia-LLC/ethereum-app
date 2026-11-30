@@ -236,6 +236,15 @@ the source. For these images, xous-core's `--no-timestamp` flag and a [baobit](h
 (Guix) build are the way to that, and have not been tried; the boot stages below them were matched, see
 [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
+### Ready-made firmware
+
+The three files of that replayed build (0.5.0, sealed keystore) are published as release
+[signer-v0.5.0](https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/signer-v0.5.0), with their SHA-256
+fingerprints, for people who want to try the signer without building it. Load them as described above. The
+warning above applies in full: they are developer-key images, and booting one makes the board a developer
+device for good. The fingerprints show that a download is the published file, not that it matches the
+source (see the previous paragraph); the browser page can check downloaded files against them.
+
 ### Browser page: Dabao Workbench
 
 `tools/web` is a small page (`index.html`, `app.js`, `style.css`) that talks to the board over USB

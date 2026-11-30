@@ -72,7 +72,7 @@
       <div class="start-text">
         <h2>Get started</h2>
         <p id="support" class="bad" hidden>This browser has no WebHID. Use Chrome or Edge on a computer. You can still try the simulated board.</p>
-        <p class="note">With the <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner" rel="noopener">signer firmware</a> on your board: plug it in, click Connect and pick "Dabao HID". The page finds the board by itself next time. A stock board, without our firmware? Go to <a href="#s-check">Check your board</a>.</p>
+        <p class="note">With the <a href="#s-install">signer firmware</a> on your board: plug it in, click Connect and pick "Dabao HID". The page finds the board by itself next time. A stock board, without our firmware? Go to <a href="#s-check">Check your board</a>.</p>
       </div>
       <div class="start-buttons">
         <button id="b-connect">Connect board</button>
@@ -83,7 +83,7 @@
       <p><b>No signer was picked.</b> The Connect list only shows boards that run the signer firmware. If it was empty, your board is plugged in but doing something else, or is not plugged in.</p>
       <button id="b-identify" class="quiet small">Find out what my board is running</button>
       <p id="identify-out" class="gap-top"></p>
-      <p class="note">What you can do: <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner#readme" rel="noopener">install the signer firmware</a> · <a href="#s-check">check the bootloader</a> (any Dabao) · try the simulated board with the button above · use the pin explorer, which needs no board.</p>
+      <p class="note">What you can do: <a href="#s-install">install the signer firmware</a> · <a href="#s-check">check the bootloader</a> (any Dabao) · try the simulated board with the button above · use the pin explorer, which needs no board.</p>
     </div>
     <dl id="info" class="gap-top" hidden>
       <dt>Signer version</dt><dd id="i-version">–</dd>
@@ -116,6 +116,21 @@
   </div>
 
   <div id="receipts"></div>
+
+  <section id="s-install">
+    <h2>Install the signer <span class="tag">ready-made firmware</span></h2>
+    <p class="note">The signing parts of this page need the signer firmware on your board. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner#readme" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
+    <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now.</p>
+    <ol class="steps">
+      <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/signer-v0.5.0" rel="noopener">signer 0.5.0 release</a>.</li>
+      <li>Check them here before you use them: <input type="file" id="f-check" accept=".uf2" multiple></li>
+      <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
+      <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
+      <li>Press PROG to start the signer, then click Connect board above.</li>
+    </ol>
+    <div class="out" id="f-out"></div>
+    <p class="note gap-top">The check compares each file's fingerprint (SHA-256) with the one published for the release, inside your browser; the files are not sent anywhere. It shows that your download is the published file. It does not show the file matches the source: this build cannot be reproduced byte for byte yet.</p>
+  </section>
 
   <section id="s-check">
     <h2>Check your board <span class="tag">any Dabao</span></h2>

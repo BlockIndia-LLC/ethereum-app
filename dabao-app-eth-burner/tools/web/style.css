@@ -162,3 +162,10 @@ body[data-state="boot"] .led, body[data-state="other"] .led { fill: #e9b949; }
 .help p { margin: 0 0 8px; }
 .help p:last-child { margin: 0; }
 #identify-out:empty { display: none; }
+
+/* install steps */
+.warn { border-left: 4px solid var(--warn); padding: 8px 12px; background: var(--inset); border-radius: 0 6px 6px 0; font-size: 14px; margin: 0 0 12px; }
+.steps { margin: 0 0 4px; padding-left: 22px; font-size: 15px; }
+.steps li { margin-bottom: 6px; }
+code { font-family: var(--mono); font-size: 14px; }
+input[type=file] { font: inherit; font-size: 14px; color: var(--muted); max-width: 100%; }
