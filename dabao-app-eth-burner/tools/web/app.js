@@ -207,9 +207,19 @@ export function checkAudit(a) {
 
 // The bootloader's console, over Web Serial.
 // A port the user already allowed is reused; otherwise the browser asks which one.
-async function withBootloader(fn) {
+async function serialPort() {
   const allowed = (await navigator.serial.getPorts()).find(p => p.getInfo().usbVendorId === VID);
-  const port = allowed ?? await navigator.serial.requestPort({ filters: [{ usbVendorId: VID }] });
+  return allowed ?? await navigator.serial.requestPort({ filters: [{ usbVendorId: VID }] });
+}
+
+// The bootloader has its own USB product id; a port with the applications' id belongs to running firmware.
+async function withBootloader(fn) {
+  const port = await serialPort();
+  if (port.getInfo().usbProductId === PID) throw new Error("the board is running firmware, not its bootloader. Hold PROG, tap RESET, release PROG.");
+  return withSerial(port, fn);
+}
+
+async function withSerial(port, fn) {
   await port.open({ baudRate: 115200 });
   try {
     await port.setSignals({ dataTerminalReady: true, requestToSend: true });
@@ -280,9 +290,46 @@ function setState(state, text, hint) {
   $("st").textContent = text;
   if (hint !== undefined) $("hint").textContent = hint;
 }
-const idleState = () => board
-  ? setState(board.sim ? "sim" : "ready", board.sim ? "Simulated board" : `Signer ${$("i-version").textContent}`, board.sim ? "Simulated board ready. Nothing here is really on a chip." : "Board ready.")
-  : setState("none", "No board", "Plug in a board, or try the simulated one.");
+function idleState() {
+  if (board) return setState(board.sim ? "sim" : "ready", board.sim ? "Simulated board" : `Signer ${$("i-version").textContent}`, board.sim ? "Simulated board ready. Nothing here is really on a chip." : "Board ready.");
+  setState("none", "No board", "Plug in a board, or try the simulated one.");
+  sniff().catch(() => {});
+}
+
+// Without a signer: a serial port the visitor allowed earlier tells, by its product id alone and
+// without opening it, whether the board sits in its bootloader or runs some other firmware.
+async function sniff() {
+  if (!("serial" in navigator)) return;
+  const port = (await navigator.serial.getPorts()).find(p => p.getInfo().usbVendorId === VID);
+  if (board || !port) return;
+  if (port.getInfo().usbProductId === PID) setState("other", "Other firmware", "Your board is running firmware that is not the signer. Click Connect board to see your options.");
+  else setState("boot", "In bootloader", "Your board is in its bootloader. Press PROG on it to start its firmware, or run the check below.");
+}
+
+// Ask the board what it is. In the bootloader nothing is sent; running firmware is asked "ver",
+// which our own firmware answers with a line like "KEY security key 0.1.1".
+async function identify() {
+  const out = $("identify-out");
+  out.textContent = "Looking…";
+  let port;
+  try { port = await serialPort(); }
+  catch (e) { out.textContent = "No board was picked. If that list was empty too, the board is not plugged in, or its cable only carries power."; return; }
+  if (port.getInfo().usbProductId !== PID) {
+    setState("boot", "In bootloader");
+    out.textContent = "Your board is in its bootloader (a drive named BAOCHIP is showing). Press PROG on the board to start the firmware that is installed, then click Connect board again. From here you can also run the bootloader check, or install the signer.";
+    log("identify: the board is in its bootloader");
+    return;
+  }
+  let name = null;
+  try {
+    const text = await withSerial(port, command => command("ver\n", /\bdone\b/, 2500));
+    name = (text.match(/^\s*[A-Z]+ (?!done\b)(\S.*?)\s*$/m) ?? [])[1] ?? null;
+  } catch (e) { log(`identify: ${e.message}`); }
+  setState("other", name ? name : "Other firmware");
+  out.textContent = (name ? `Your board is running "${name}".` : "Your board is running firmware that did not give its name.") +
+    " That firmware has no signing interface for this page, so it cannot show up in the Connect list. To sign here, install the signer firmware; you can flash your own firmware back afterwards. The pin explorer and the simulated board work either way.";
+  log(`identify: ${name ?? "unnamed firmware"}`);
+}
 
 function enable(on) {
   for (const id of ["s-message", "s-tx", "s-meter"]) on ? $(id).removeAttribute("disabled") : $(id).setAttribute("disabled", "");
@@ -293,20 +340,119 @@ function enable(on) {
 }
 
 // The drawing: 16 pads a side, as on the board (pin 40 and pin 1 are next to the USB socket).
+// What each pad can do, from the board's published pin table. "touch" marks the pads we measured
+// working as touch sensors with the tour firmware.
+const POWER = {
+  GND: "Ground.", VBUS: "5 V straight from the USB socket.", VSYS: "The board's supply input.",
+  "3V3": "The board's 3.3 V supply.", ON: "Enable (EN): switches the board's supply on and off.", RUN: "Reset (RST_N), the same line as the RESET button.",
+};
+export const PIN_FUNCTIONS = {
+  PC13: ["BIO29", "QSPI1 CS1"], PC12: ["BIO28", "QSPI1 CS0", "SD CMD"], PC11: ["BIO27", "QSPI1 CLK", "SD CLK"],
+  PC10: ["BIO26", "QSPI1 D3", "SD D3"], PC9: ["BIO25", "QSPI1 D2", "SD D2", "ADC0"], PC8: ["BIO24", "QSPI1 D1", "SD D1"],
+  PC7: ["BIO23", "QSPI1 D0", "SD D0"], PC3: ["BIO19", "SPI2 CS0", "PWM2.3"], PC2: ["BIO18", "SPI2 D1", "PWM2.2"],
+  PC1: ["BIO17", "SPI2 D0", "PWM2.1"], PC0: ["BIO16", "SPI2 CLK", "PWM2.0"], PB14: ["BIO14", "UART2 TX", "touch"],
+  PB13: ["BIO13", "UART2 RX", "touch"], PB12: ["BIO12", "SPI2 CS1", "I2C0 SDA", "touch"], PB11: ["BIO11", "SPI2 CS0", "I2C0 SCL", "touch"],
+  PB1: ["BIO1", "PWM1.1", "touch"], PB2: ["BIO2", "PWM1.2", "touch"], PB3: ["BIO3", "PWM1.3", "touch"],
+  PB4: ["BIO4", "touch"], PB5: ["BIO5", "touch"],
+};
+
+// Plain-English lines for the pin panel.
+const ROLES = { CS0: "chip select 0", CS1: "chip select 1", CLK: "clock", CMD: "command line", SDA: "data line", SCL: "clock line", TX: "transmit", RX: "receive" };
+const role = f => { const r = f.split(" ")[1] ?? ""; return ROLES[r] ?? (/^D\d$/.test(r) ? `data line ${r[1]}` : r); };
+const EXPLAIN = [
+  [/^touch$/, () => ["Touch pad", "Senses a fingertip on the bare pad, with no extra parts. We measured this one with our tour firmware."]],
+  [/^BIO/, f => [f, `Programmable input/output ${f.slice(3)}. The chip's small BIO processors can drive it with custom signals and exact timing.`]],
+  [/^QSPI1/, f => [f, `Fast SPI port 1 (QSPI), ${role(f)}. Typically for flash memory chips.`]],
+  [/^SPI2/, f => [f, `SPI port 2, ${role(f)}. Typically for displays and sensors.`]],
+  [/^SD /, f => [f, `SD card interface, ${role(f)}.`]],
+  [/^I2C/, f => [f, `I2C bus 0, ${role(f)}. Typically for sensors, small displays and secure elements; many devices share the two wires.`]],
+  [/^UART/, f => [f, `Serial port 2, ${role(f)}. Typically for a text console or a module such as GPS.`]],
+  [/^PWM/, f => [f, "Pulse-width output. Typically for dimming an LED or driving a buzzer or servo."]],
+  [/^ADC/, f => [f, "Analog input. Measures a voltage instead of only on and off."]],
+];
+const FILTERS = [
+  ["Touch", f => f === "touch"], ["SPI", f => /^SPI2/.test(f)], ["QSPI", f => /^QSPI1/.test(f)], ["SD card", f => /^SD /.test(f)],
+  ["I2C", f => /^I2C/.test(f)], ["UART", f => /^UART/.test(f)], ["PWM", f => /^PWM/.test(f)], ["ADC", f => /^ADC/.test(f)],
+  ["Power", (f, name) => name !== "GND" && !!POWER[name]], ["Ground", (f, name) => name === "GND"],
+];
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const allPads = () => [...document.querySelectorAll(".pad")];
+
+function clearFilter() {
+  for (const p of allPads()) p.classList.remove("hl", "dim");
+  for (const b of $("pin-filters").children) b.classList.remove("on");
+}
+
+function showPin(el) {
+  const { name, pin } = el.dataset;
+  clearFilter();
+  document.querySelector(".pad.sel")?.classList.remove("sel");
+  el.classList.add("sel");
+  const box = $("pin-info"); box.textContent = "";
+  const head = mk("p", "pin-head"); head.append(mk("span", "pin-name", name), mk("span", "note", `pin ${pin}`));
+  box.append(head);
+  if (POWER[name]) { box.append(mk("p", "pin-desc", POWER[name])); return; }
+  if (name === "PB1") box.append(mk("p", "pin-desc pin-star", "The signer's approve pad: touch it to confirm a signature."));
+  const list = mk("dl", "pin-list");
+  const fns = PIN_FUNCTIONS[name];
+  for (const f of [...fns.filter(x => x === "touch"), ...fns.filter(x => x !== "touch")]) {
+    const [label, text] = EXPLAIN.find(([re]) => re.test(f))[1](f);
+    list.append(mk("dt", f === "touch" ? "touchtag" : "", label), mk("dd", "", text));
+  }
+  box.append(list, mk("p", "note", "A pad does one of these jobs at a time; the firmware chooses which."));
+}
+
+function showFilter(label, test, button) {
+  const wasOn = button.classList.contains("on");
+  clearFilter();
+  document.querySelector(".pad.sel")?.classList.remove("sel");
+  const box = $("pin-info"); box.textContent = "";
+  if (wasOn) { box.append(mk("p", "note", "Click a pad on the board, or pick a function above.")); return; }
+  button.classList.add("on");
+  const hits = [];
+  for (const p of allPads()) {
+    const fns = (PIN_FUNCTIONS[p.dataset.name] ?? [""]).filter(f => test(f, p.dataset.name));
+    p.classList.toggle("hl", fns.length > 0); p.classList.toggle("dim", fns.length === 0);
+    if (fns.length) hits.push([p, fns]);
+  }
+  box.append(mk("p", "pin-head", `${label}: ${hits.length} pad${hits.length === 1 ? "" : "s"}`));
+  const list = mk("div", "hitlist");
+  for (const [p, fns] of hits) {
+    const b = mk("button", "quiet small hit", `${p.dataset.name} · pin ${p.dataset.pin}${fns[0] && fns[0] !== "touch" ? " · " + fns.join(", ") : ""}`);
+    b.onclick = () => showPin(p);
+    list.append(b);
+  }
+  box.append(list);
+}
+
 function drawPads() {
   const top = "VBUS VSYS GND ON 3V3 PB5 PB4 GND PB3 PB2 RUN PB1 GND PB11 PB12 GND".split(" ");
   const bottom = "PC13 PC12 GND PC11 PC10 PC9 PC8 GND PC7 PC3 PC2 PC1 GND PC0 PB14 PB13".split(" ");
-  const pad = (name, pin, i, y) => {
-    const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    c.setAttribute("cx", (36 + (1.37 + 2.54 * i) * 8).toFixed(1)); c.setAttribute("cy", y); c.setAttribute("r", name === "PB1" ? 7 : 5);
-    c.setAttribute("class", `pad${name === "GND" ? " gnd" : ""}${name === "PB1" ? " pb1" : ""}`);
+  const svg = tag => document.createElementNS("http://www.w3.org/2000/svg", tag);
+  const pad = (name, pin, i, y, labelY) => {
+    const x = (36 + (1.37 + 2.54 * i) * 8).toFixed(1);
+    const c = svg("circle");
+    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", name === "PB1" ? 7 : 5.5);
+    const kind = name === "GND" ? " gnd" : POWER[name] ? " pwr" : PIN_FUNCTIONS[name].includes("touch") ? " touch" : "";
+    c.setAttribute("class", `pad${kind}${name === "PB1" ? " pb1" : ""}`);
     if (name === "PB1") c.id = "pad-pb1";
-    const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
-    t.textContent = `${name} (pin ${pin})`; c.append(t);
-    $("pads").append(c);
+    c.dataset.name = name; c.dataset.pin = pin;
+    c.setAttribute("tabindex", "0"); c.setAttribute("role", "button"); c.setAttribute("aria-label", `${name}, pin ${pin}`);
+    const t = svg("title"); t.textContent = `${name} (pin ${pin})`; c.append(t);
+    c.addEventListener("click", () => showPin(c));
+    c.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showPin(c); } });
+    const label = svg("text");
+    label.setAttribute("x", x); label.setAttribute("y", labelY); label.setAttribute("class", `silk mid padlabel${name === "GND" ? " faint" : ""}`);
+    label.textContent = name;
+    $("pads").append(c, label);
   };
-  top.forEach((n, i) => pad(n, 40 - i, i, 36.9));
-  bottom.forEach((n, i) => pad(n, 1 + i, i, 179.1));
+  top.forEach((n, i) => pad(n, 40 - i, i, 36.9, 52));
+  bottom.forEach((n, i) => pad(n, 1 + i, i, 179.1, 168.5));
+  for (const [label, test] of FILTERS) {
+    const b = mk("button", "chip linkish", label);
+    b.onclick = () => showFilter(label, test, b);
+    $("pin-filters").append(b);
+  }
   const pb1 = $("pad-pb1");
   pb1.addEventListener("pointerdown", () => { if (board?.sim) { board.pressed = true; board.touch?.(); } });
   for (const ev of ["pointerup", "pointerleave"]) pb1.addEventListener(ev, () => { if (board?.sim) board.pressed = false; });
@@ -371,7 +517,9 @@ function claim() {
 
 async function connect() {
   const [device] = await navigator.hid.requestDevice({ filters: [{ vendorId: VID, productId: PID, usagePage: USAGE_PAGE }] });
+  $("connect-help").hidden = !!device;
   if (device) await attach(device);
+  else log("no signer was picked");
 }
 
 // A board the user already allowed is picked up again without a dialog: on load, on plug-in, after a restart.
@@ -586,13 +734,15 @@ if (!("hid" in navigator)) {
   navigator.hid.addEventListener("disconnect", e => {
     if (board && e.device === board.device) { board = null; metering = false; enable(false); log("the board was disconnected"); }
   });
-  reattach().catch(e => log(`reconnect: ${e.message}`));
+  reattach().catch(e => log(`reconnect: ${e.message}`)).then(() => { if (!board) sniff().catch(() => {}); });
 }
 if ("serial" in navigator) {
+  $("b-identify").onclick = guard(identify);
+  for (const ev of ["connect", "disconnect"]) navigator.serial.addEventListener(ev, () => { if (!board) idleState(); });
   $("b-check").onclick = guard(checkBoard);
   $("b-to-signer").onclick = guard(toSigner);
 } else {
-  $("serial-support").hidden = false; $("b-check").disabled = true;
+  $("serial-support").hidden = false; $("b-check").disabled = true; $("b-identify").disabled = true;
 }
 
 // Known-answer checks, with a request, a reply and a transaction captured from a real board.
@@ -619,4 +769,4 @@ export function selfTest() {
   return out;
 }
 // For tests in the console: the encoders are pure functions.
-window.dabao = { cborEncode, cborDecode, customRequest, signRequest, Tag, hexlify, parseAudit, checkAudit, KNOWN_BUILDS, selfTest };
+window.dabao = { PIN_FUNCTIONS, cborEncode, cborDecode, customRequest, signRequest, Tag, hexlify, parseAudit, checkAudit, KNOWN_BUILDS, selfTest };

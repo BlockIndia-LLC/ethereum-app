@@ -38,9 +38,8 @@ body[data-state="touch"] .st { color: var(--accent); border-color: var(--accent)
 body[data-state="touch"] .st::before { background: var(--accent); animation: blink .8s steps(2) infinite; }
 
 /* layout */
-.hero { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 760px) { .hero, .two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .two { grid-template-columns: minmax(0, 1fr); } }
 section { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 16px; }
 section[disabled], .meterrow[disabled] { opacity: .45; pointer-events: none; }
 
@@ -54,7 +53,39 @@ section[disabled], .meterrow[disabled] { opacity: .45; pointer-events: none; }
 .silk { fill: var(--silk); font: 600 10px "Segoe UI", Arial, sans-serif; }
 .mid { text-anchor: middle; }
 .pad { fill: var(--gold); stroke: var(--mask-edge); }
+.pad { cursor: pointer; outline: none; }
 .pad.gnd { fill: #8f8a6a; }
+.pad.pwr { fill: #f08a5d; }
+.pad.touch { fill: #ffe9a8; }
+.pad:hover, .pad:focus-visible, .pad.sel { stroke: #ffffff; stroke-width: 2.5; }
+.pad.hl { stroke: #ffffff; stroke-width: 2.5; }
+.pad.dim { opacity: .25; }
+.padlabel { font-size: 6.2px; pointer-events: none; }
+.padlabel.faint { opacity: .55; }
+.boardgrid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .boardgrid { grid-template-columns: minmax(0, 1fr); } }
+.pinpanel h2 { margin-top: 4px; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.filters .chip.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.pininfo { min-height: 190px; padding: 10px 12px; border-radius: 8px; background: var(--inset); border: 1px solid var(--line); margin: 0 0 8px; }
+.pininfo p { margin: 0 0 8px; }
+.pin-head { font-weight: 700; display: flex; align-items: baseline; gap: 8px; }
+.pin-name { font-weight: 700; font-family: var(--mono); font-size: 20px; }
+.pin-desc { font-size: 14px; }
+.pin-star { color: var(--accent); font-weight: 600; }
+.pin-list { display: block; margin: 0 0 8px; font-size: 14px; }
+.pin-list dt { color: var(--text); font-weight: 700; font-family: var(--mono); margin-top: 8px; }
+.pin-list dt.touchtag { color: var(--accent); font-family: inherit; }
+.pin-list dd { color: var(--muted); }
+.hitlist { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.hitlist .hit { text-align: left; font-family: var(--mono); font-weight: 400; }
+.start-row { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.start-text { flex: 1; min-width: 260px; }
+.start-text p { margin: 0; }
+.start-buttons button { margin-top: 0; }
+.legend { margin: 0; font-size: 13px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 6px; vertical-align: -1px; border: 1px solid var(--mask-edge); }
+.d-io { background: var(--gold); } .d-touch { background: #ffe9a8; } .d-pwr { background: #f08a5d; } .d-gnd { background: #8f8a6a; }
 .pad.pb1 { stroke: #fff6da; stroke-width: 2; }
 .led { fill: #33443c; }
 body[data-state="ready"] .led, body[data-state="sim"] .led, body[data-state="touch"] .led { fill: #6dff8f; }
@@ -122,3 +153,12 @@ table.check td:first-child { width: 26px; font-weight: 700; }
 .limits { border-left: 4px solid var(--warn); border-radius: 0 14px 14px 0; }
 footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
 footer p { margin: 0 0 6px; }
+
+/* board found, but not the signer */
+body[data-state="boot"] .st, body[data-state="other"] .st { color: var(--warn); border-color: var(--warn); }
+body[data-state="boot"] .st::before, body[data-state="other"] .st::before { background: var(--warn); }
+body[data-state="boot"] .led, body[data-state="other"] .led { fill: #e9b949; }
+.help { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: var(--inset); border: 1px solid var(--warn); font-size: 14px; }
+.help p { margin: 0 0 8px; }
+.help p:last-child { margin: 0; }
+#identify-out:empty { display: none; }

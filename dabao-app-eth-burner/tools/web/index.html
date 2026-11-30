@@ -36,44 +36,62 @@
 </header>
 
 <main>
-  <div class="hero">
-    <section id="board-card" class="boardcard">
-      <svg id="board" viewBox="0 0 380 216" role="img" aria-label="Drawing of the Dabao board, seen from above with the USB socket on the left">
-        <rect class="pcb" x="36" y="24" width="328" height="168" rx="6"/>
-        <rect class="usb" x="22" y="72" width="40" height="72" rx="5"/>
-        <rect class="soc" x="164" y="80" width="56" height="56" rx="4" transform="rotate(45 192 108)"/>
-        <text class="silk mid" x="192" y="112">Baochip-1x</text>
-        <circle class="btn" cx="126.4" cy="140" r="9"/><text class="silk mid" x="126.4" y="122">PROG</text>
-        <circle class="btn" cx="338.8" cy="108" r="9"/><text class="silk mid" x="338.8" y="90">RESET</text>
-        <circle class="led" cx="92" cy="60" r="4"/>
-        <g id="pads"></g>
-        <circle id="ring" class="ring" cx="270.5" cy="36.9" r="7"/>
-        <text class="silk mid pb1label" x="270.5" y="62">PB1</text>
-      </svg>
-      <p id="hint" class="hint">Plug in a board, or try the simulated one.</p>
-      <div id="s-meter" class="meterrow" disabled>
-        <button id="b-meter" class="quiet small">Start meter</button>
-        <div id="meter"><div></div></div>
-        <span id="meter-val" class="mono"></span>
+  <section id="board-card" class="boardcard">
+    <div class="boardgrid">
+      <div>
+        <svg id="board" viewBox="14 14 358 188" role="img" aria-label="Drawing of the Dabao board, seen from above with the USB socket on the left">
+          <rect class="pcb" x="36" y="24" width="328" height="168" rx="6"/>
+          <rect class="usb" x="22" y="72" width="40" height="72" rx="5"/>
+          <rect class="soc" x="164" y="80" width="56" height="56" rx="4" transform="rotate(45 192 108)"/>
+          <text class="silk mid" x="192" y="112">Baochip-1x</text>
+          <circle class="btn" cx="126.4" cy="140" r="9"/><text class="silk mid" x="126.4" y="124">PROG</text>
+          <circle class="btn" cx="338.8" cy="108" r="9"/><text class="silk mid" x="338.8" y="92">RESET</text>
+          <circle class="led" cx="92" cy="72" r="4"/>
+          <g id="pads"></g>
+          <circle id="ring" class="ring" cx="270.5" cy="36.9" r="7"/>
+        </svg>
+        <p id="hint" class="hint">Plug in a board, or try the simulated one.</p>
+        <div id="s-meter" class="meterrow" disabled>
+          <button id="b-meter" class="quiet small">Start meter</button>
+          <div id="meter"><div></div></div>
+          <span id="meter-val" class="mono"></span>
+        </div>
+        <p class="note center">Touch reading of pad PB1. Untouched it sits near 49; a fingertip pushes it above 54.</p>
       </div>
-      <p class="note center">Touch reading of pad PB1. Untouched it sits near 49; a fingertip pushes it above 54.</p>
-    </section>
+      <aside class="pinpanel">
+        <h2>Pin explorer</h2>
+        <div id="pin-filters" class="filters"></div>
+        <div id="pin-info" class="pininfo"><p class="note">Click a pad on the board, or pick a function above.</p></div>
+        <p class="legend note"><span class="dot d-io"></span>input/output <span class="dot d-touch"></span>also a touch pad <span class="dot d-pwr"></span>power and control <span class="dot d-gnd"></span>ground</p>
+      </aside>
+    </div>
+  </section>
 
-    <section id="s-connect">
-      <h2>Get started</h2>
-      <p id="support" class="bad" hidden>This browser has no WebHID. Use Chrome or Edge on a computer. You can still try the simulated board.</p>
-      <p class="note">With the <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner" rel="noopener">signer firmware</a> on your board: plug it in, click Connect and pick "Dabao HID". The page finds the board by itself next time.</p>
-      <button id="b-connect">Connect board</button>
-      <button id="b-sim" class="quiet">Try without a board</button>
-      <p class="note gap-top">A stock board, without our firmware? Go to <a href="#s-check">Check your board</a>.</p>
-      <dl id="info" class="gap-top" hidden>
-        <dt>Signer version</dt><dd id="i-version">–</dd>
-        <dt>Address</dt><dd><span id="i-address" class="mono">–</span></dd>
-        <dt>Key store</dt><dd id="i-keystore" class="lines">–</dd>
-        <dt>Explorer</dt><dd id="i-explorer">–</dd>
-      </dl>
-    </section>
-  </div>
+  <section id="s-connect" class="start">
+    <div class="start-row">
+      <div class="start-text">
+        <h2>Get started</h2>
+        <p id="support" class="bad" hidden>This browser has no WebHID. Use Chrome or Edge on a computer. You can still try the simulated board.</p>
+        <p class="note">With the <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner" rel="noopener">signer firmware</a> on your board: plug it in, click Connect and pick "Dabao HID". The page finds the board by itself next time. A stock board, without our firmware? Go to <a href="#s-check">Check your board</a>.</p>
+      </div>
+      <div class="start-buttons">
+        <button id="b-connect">Connect board</button>
+        <button id="b-sim" class="quiet">Try without a board</button>
+      </div>
+    </div>
+    <div id="connect-help" class="help" hidden>
+      <p><b>No signer was picked.</b> The Connect list only shows boards that run the signer firmware. If it was empty, your board is plugged in but doing something else, or is not plugged in.</p>
+      <button id="b-identify" class="quiet small">Find out what my board is running</button>
+      <p id="identify-out" class="gap-top"></p>
+      <p class="note">What you can do: <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner#readme" rel="noopener">install the signer firmware</a> · <a href="#s-check">check the bootloader</a> (any Dabao) · try the simulated board with the button above · use the pin explorer, which needs no board.</p>
+    </div>
+    <dl id="info" class="gap-top" hidden>
+      <dt>Signer version</dt><dd id="i-version">–</dd>
+      <dt>Address</dt><dd><span id="i-address" class="mono">–</span></dd>
+      <dt>Key store</dt><dd id="i-keystore" class="lines">–</dd>
+      <dt>Explorer</dt><dd id="i-explorer">–</dd>
+    </dl>
+  </section>
 
   <div class="two">
     <section id="s-message" disabled>
