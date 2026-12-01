@@ -6,6 +6,16 @@ bao1x, no screen): a burner wallet with no PIN and no recovery phrase, which sig
 
 ![Nothing signs until you touch the board: the computer asks over USB, you touch a bare pad, the chip signs](docs/02-touch-to-confirm.png)
 
+## Where this comes from
+
+This repository is a fork of [btchip/ethereum-app](https://github.com/btchip/ethereum-app), the Universal Ethereum Signer. The first
+signer for a bare dabao (version 0.1.0: firmware, USB protocol and Python client) and the shared
+`common-eth-signer` library are btchip's work.
+
+BlocksIndia added: touch to confirm on pad `PB1` (0.3.0), the split into a front desk and an approver
+(0.4.0), the sealed keystore (0.5.0), the bootloader verification record, the browser page, the
+build-from-scratch steps and the Windows host scripts.
+
 ## Why open hardware
 
 We verify our software. We still take our chips on faith.
