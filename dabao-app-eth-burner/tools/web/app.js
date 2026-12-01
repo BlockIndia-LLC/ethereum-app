@@ -56,11 +56,11 @@ export function cborDecode(b, i = 0) {
   throw new Error("unsupported CBOR");
 }
 
-const keypath = () => new Tag(304, new Map([[1, PATH]]));
+const keypath = (path = PATH) => new Tag(304, new Map([[1, path]]));
 
 export function customRequest(command, withPath = false) {
   const m = new Map([[1, command]]);
-  if (withPath) m.set(2, keypath());
+  if (withPath) m.set(2, keypath(withPath === true ? PATH : withPath));      // true: the Ethereum path
   return Uint8Array.from([TYPE_CUSTOM, ...cborEncode(m)]);
 }
 
@@ -302,8 +302,8 @@ async function sniff() {
   if (!("serial" in navigator)) return;
   const port = (await navigator.serial.getPorts()).find(p => p.getInfo().usbVendorId === VID);
   if (board || !port) return;
-  if (port.getInfo().usbProductId === PID) setState("other", "Other firmware", "Your board is running firmware that is not the signer. Click Connect board to see your options.");
-  else setState("boot", "In bootloader", "Your board is in its bootloader. Press PROG on it to start its firmware, or run the check below.");
+  if (port.getInfo().usbProductId === PID) setState("other", "Own firmware", "Your board is running its own firmware. The pin explorer and the bootloader check work with it.");
+  else setState("boot", "In bootloader", "Your board is in its bootloader. Press PROG on it to start its firmware, or run the bootloader check.");
 }
 
 // Ask the board what it is. In the bootloader nothing is sent; running firmware is asked "ver",
@@ -316,7 +316,7 @@ async function identify() {
   catch (e) { out.textContent = "No board was picked. If that list was empty too, the board is not plugged in, or its cable only carries power."; return; }
   if (port.getInfo().usbProductId !== PID) {
     setState("boot", "In bootloader");
-    out.textContent = "Your board is in its bootloader (a drive named BAOCHIP is showing). Press PROG on the board to start the firmware that is installed, then click Connect board again. From here you can also run the bootloader check, or install the signer.";
+    out.textContent = "Your board is in its bootloader (a drive named BAOCHIP is showing). Press PROG on the board to start the firmware that is installed. From here you can also run the bootloader check.";
     log("identify: the board is in its bootloader");
     return;
   }
@@ -325,9 +325,9 @@ async function identify() {
     const text = await withSerial(port, command => command("ver\n", /\bdone\b/, 2500));
     name = (text.match(/^\s*[A-Z]+ (?!done\b)(\S.*?)\s*$/m) ?? [])[1] ?? null;
   } catch (e) { log(`identify: ${e.message}`); }
-  setState("other", name ? name : "Other firmware");
+  setState("other", name ? name : "Own firmware");
   out.textContent = (name ? `Your board is running "${name}".` : "Your board is running firmware that did not give its name.") +
-    " That firmware has no signing interface for this page, so it cannot show up in the Connect list. To sign here, install the signer firmware; you can flash your own firmware back afterwards. The pin explorer and the simulated board work either way.";
+    " The pin explorer and the bootloader check work with it as it is. Only the signing cards stay off, because they speak to our signer firmware; the simulated board shows how they work.";
   log(`identify: ${name ?? "unnamed firmware"}`);
 }
 
@@ -494,6 +494,7 @@ async function withTouch(fn) {
   const where = board?.sim ? "Click pad PB1 in the drawing to approve" : "Touch pad PB1 on the board to approve";
   const tick = () => { const left = Math.max(0, Math.ceil((end - Date.now()) / 1000)); setState("touch", `Waiting for touch · ${left} s`, `${where} (${left} s)`); };
   tick();
+  showTab("sign");
   $("board-card").scrollIntoView({ block: "nearest", behavior: "smooth" });
   const timer = setInterval(tick, 250);
   try { return await fn(); } finally { clearInterval(timer); idleState(); }
@@ -553,11 +554,12 @@ async function attach(device) {
     log(`signer ${version}, address ${address}`);
   } catch (e) {
     board = null;
-    setState("none", "Board not answering", "The board did not answer. Press RESET on it, then click Connect.");
+    setState("none", "Board not answering", "The board did not answer. Press RESET on it, then click Connect signer.");
     throw e;
   }
   enable(true);
   refreshBalance();
+  if (device && !location.hash) showTab("sign", false);
 }
 
 function simulate() {
@@ -606,7 +608,7 @@ async function toSigner() {
   $("b-to-signer").disabled = true;
   log("asked the bootloader to start the signer");
   for (let i = 0; i < 20 && !board; i++) { await new Promise(r => setTimeout(r, 1000)); await reattach().catch(() => {}); }
-  log(board ? "the signer is back" : "the signer did not come back by itself: click Connect");
+  log(board ? "the signer is back" : "the signer did not come back by itself: click Connect signer");
 }
 
 async function signMessage() {
@@ -701,29 +703,167 @@ function meter() {
   })();
 }
 
-// The ready-made signer files of release signer-v0.5.0, by SHA-256.
-export const FIRMWARE = {
-  "loader.uf2": "860561c3bc44087abd05f74daa8281c7286e31034d338bc0365a87ddb8816c32",
-  "xous.uf2": "99ac1b9bfc3014ec12c8e9b38af068d70dcf3a64893aa082bd08c4a4bc1ab936",
-  "apps.uf2": "fdd80b198106f7e2a8120e2ac5740b5895ca9f1e1a1d206a3fe4e3b5d3959296",
+// The ready-made firmware of each project's release, by SHA-256.
+const LOADER = "395fabaad8d83f76bf9c98c11da07a3bdff8529fc685265268560d61e6758fd7";
+export const FIRMWARE_SETS = {
+  signer: { label: "touch-to-confirm signer 0.5.0", files: {
+    "loader.uf2": "860561c3bc44087abd05f74daa8281c7286e31034d338bc0365a87ddb8816c32",
+    "xous.uf2": "99ac1b9bfc3014ec12c8e9b38af068d70dcf3a64893aa082bd08c4a4bc1ab936",
+    "apps.uf2": "fdd80b198106f7e2a8120e2ac5740b5895ca9f1e1a1d206a3fe4e3b5d3959296" } },
+  antelope: { label: "Antelope signer 0.6.0", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "4f358f7f4039dfe7e333679caa1af35482d3207b8b7db45c59b19df81e004b3b",
+    "apps.uf2": "cfb3a56b8e90e2ceaa5d5e19257b5cdbb0aa2c8e3cbe0e0186f8d23f508c8d1f" } },
+  seckey: { label: "security key 0.1.1", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "6d9207770d618fad0bf00d0f0f566685b6c69bd016b71cad4cbccb199c34feff",
+    "apps.uf2": "46fec7fe67588894504e3fadaa53a585fe053411f31ab10db3a29694ff5eadf6" } },
 };
 
-// Fingerprint the chosen files in the browser and compare. A file is recognised by its content,
-// whatever it is called, so a renamed download ("apps (1).uf2") still checks out.
-async function checkFiles(files) {
-  const lines = [], seen = new Set();
-  for (const f of files) {
-    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, "0")).join("");
-    const known = Object.keys(FIRMWARE).find(k => FIRMWARE[k] === hash);
-    if (known) seen.add(known);
-    lines.push(known
-      ? `<span class="ok">✓ ${esc(f.name)}</span> is the published ${esc(known)}`
-      : `<span class="bad">✗ ${esc(f.name)}</span> is not one of the published files. Don't install it. <span class="mono">${hash.slice(0, 16)}…</span>`);
+// The file check: one slot per file of a project. Files are dropped or chosen, fingerprinted in the
+// browser, and land in their slot by content, whatever they are called. A file of another project,
+// or an unknown one, is listed underneath and never fills a slot.
+const sha256Hex = async blob => [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, "0")).join("");
+const ORDER = ["loader.uf2", "xous.uf2", "apps.uf2"];
+
+function fwDraw(box) {
+  const set = FIRMWARE_SETS[box.dataset.set], slots = box.querySelector(".slots");
+  slots.textContent = "";
+  ORDER.forEach((name, i) => {
+    const got = box.fw.slots[name];
+    const slot = mk("div", `slot${got ? " ok" : ""}`);
+    slot.append(mk("span", "slot-n", got ? "✓" : String(i + 1)), mk("b", "", name),
+      mk("span", "slot-s", got ? `${got.file} · ${(got.size / 1024).toFixed(0)} KB` : "waiting"),
+      mk("span", "slot-h mono", `${set.files[name].slice(0, 12)}…`));
+    slot.title = `Published fingerprint (SHA-256): ${set.files[name]}`;
+    slots.append(slot);
+  });
+  const done = ORDER.filter(n => box.fw.slots[n]).length;
+  box.querySelector(".fwbar > div").style.width = `${done / 3 * 100}%`;
+  box.classList.toggle("ready", done === 3);
+  const msg = box.querySelector(".fwmsg");
+  msg.textContent = box.fw.busy ? "Reading the files…"
+    : done === 3 ? "All three files are the published ones. Copy them to the BAOCHIP drive in this order: loader, xous, apps."
+    : done ? `${done} of 3 checked. Still needed: ${ORDER.filter(n => !box.fw.slots[n]).join(", ")}.`
+    : "Waiting for the files.";
+  const strays = box.querySelector(".strays");
+  strays.textContent = "";
+  for (const t of box.fw.strays) strays.append(mk("li", "bad", t));
+  if (done || box.fw.strays.length) {
+    const again = mk("button", "quiet small", "Start over");
+    again.onclick = () => { box.fw = { slots: {}, strays: [], busy: false }; fwDraw(box); };
+    msg.append(" ", again);
   }
-  const missing = Object.keys(FIRMWARE).filter(k => !seen.has(k));
-  if (files.length) lines.push(missing.length ? `Still to check: ${missing.join(", ")}.` : `<span class="ok">All three files check out.</span> Copy them in this order: loader, xous, apps.`);
-  setOut("f-out", lines.join("\n"));
-  log(`file check: ${seen.size} of 3 published files recognised`);
+}
+
+export async function fwAdd(box, files) {
+  const set = FIRMWARE_SETS[box.dataset.set];
+  box.fw.busy = true; box.fw.strays = []; fwDraw(box);
+  for (const f of files) {
+    const hash = await sha256Hex(f);
+    const here = ORDER.find(n => set.files[n] === hash);
+    const other = Object.values(FIRMWARE_SETS).find(o => o !== set && Object.values(o.files).includes(hash));
+    if (here) box.fw.slots[here] = { file: f.name, size: f.size };
+    else box.fw.strays.push(other ? `✗ ${f.name} belongs to the ${other.label}, not to this project. Don't mix them.`
+      : `✗ ${f.name} is not one of the published files (its fingerprint starts ${hash.slice(0, 12)}…). Don't install it.`);
+  }
+  box.fw.busy = false; fwDraw(box);
+  log(`file check (${set.label}): ${ORDER.filter(n => box.fw.slots[n]).length} of 3 files in place, ${box.fw.strays.length} rejected`);
+}
+
+function fwInit(box) {
+  box.fw = { slots: {}, strays: [], busy: false };
+  const drop = box.querySelector(".drop"), input = box.querySelector("input");
+  const take = files => fwAdd(box, [...files]).catch(e => log(`file check: ${e.message}`));
+  input.onchange = () => { take(input.files); input.value = ""; };
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
+  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); });
+  drop.addEventListener("drop", e => take(e.dataTransfer.files));
+  fwDraw(box);
+}
+
+// ---------------------------------------------------------------- Antelope signer: read the key
+const ANTELOPE_PATH = [44, true, 194, true, 0, true, 0, false, 0, false];   // m/44'/194'/0'/0/0
+async function antelopeKey() {
+  if (board?.sim) { setOut("ant-out", "The simulated board has no Antelope key. This needs a real board running signer 0.6.0."); return; }
+  if (!board) {
+    setOut("ant-out", "Looking for a signer…");
+    await reattach();
+    if (!board) await connect();
+    if (!board) { setOut("ant-out", "No signer found. This needs a board running the Antelope signer firmware (0.6.0), described below."); return; }
+  }
+  await stopMeter();
+  try {
+    const key = (await board.ask(customRequest(6, ANTELOPE_PATH))).map.get(10);
+    setOut("ant-out", `<span class="ok">The board's Antelope key</span>\n<span class="mono">${esc(key)}</span>\nPath m/44'/194'/0'/0/0. Set it as a key of a test account to sign for that account.`);
+    log(`Antelope key ${key}`);
+  } catch (e) {
+    const old = e.code === 2 || e.code === 3;
+    setOut("ant-out", old ? `This board runs signer ${esc($("i-version").textContent)}, which signs Ethereum only. The Antelope key needs signer 0.6.0, described below.`
+      : `<span class="bad">Could not read the key.</span> ${esc(e.message)}`);
+    log(`Antelope key: ${e.message}`);
+  }
+}
+
+// ---------------------------------------------------------------- security key: a login, with this page as the website
+// An ECDSA signature as a security key sends it (DER) to the 64 bytes WebCrypto wants.
+export function derToRaw(der) {
+  const d = new Uint8Array(der);
+  if (d[0] !== 0x30) throw new Error("not a DER signature");
+  let i = d[1] & 0x80 ? 2 + (d[1] & 0x7f) : 2;
+  const int = () => {
+    if (d[i] !== 0x02) throw new Error("not a DER signature");
+    const len = d[i + 1]; let v = d.slice(i + 2, i + 2 + len); i += 2 + len;
+    while (v.length > 32 && v[0] === 0) v = v.slice(1);
+    const out = new Uint8Array(32); out.set(v, 32 - v.length); return out;
+  };
+  const r = int(), sVal = int(), raw = new Uint8Array(64);
+  raw.set(r); raw.set(sVal, 32);
+  return raw;
+}
+// What a website does with a login: check the signature over the key's data and the hash of the browser's data.
+export async function verifyAssertion(spki, authData, clientDataJSON, signatureDer) {
+  const key = await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientDataJSON));
+  const signed = new Uint8Array(authData.byteLength + 32);
+  signed.set(new Uint8Array(authData)); signed.set(hash, authData.byteLength);
+  return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(signatureDer), signed);
+}
+let skCredential = null;
+const skWhy = e => e.name === "NotAllowedError" ? "Cancelled, or no key answered in time. Is the key plugged in, and did you touch it?" : e.message;
+async function skRegister() {
+  setOut("sk-out", "Waiting for the key: follow the browser's dialog, and touch the key when it asks…");
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: "Dabao Workbench" },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "workbench-test", displayName: "Workbench test" },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],          // ES256, the only kind U2F has
+      authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "discouraged", userVerification: "discouraged" },
+      attestation: "none", timeout: 60000,
+    } });
+    const spki = cred.response.getPublicKey?.();
+    if (!spki) throw new Error("the browser did not give the key's public key");
+    skCredential = { id: cred.rawId, spki };
+    $("b-sk-login").disabled = false;
+    setOut("sk-out", `<span class="ok">✓ Registered.</span> The key made a key pair for this page and gave the public half.\nNow click "2. Log in".`);
+    log("security key: registered");
+  } catch (e) { setOut("sk-out", `<span class="bad">Not registered.</span> ${esc(skWhy(e))}`); log(`security key: register: ${e.message}`); }
+}
+async function skLogin() {
+  setOut("sk-out", "Waiting for the key: touch it when the browser asks…");
+  try {
+    const a = await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: "public-key", id: skCredential.id }],
+      userVerification: "discouraged", timeout: 60000,
+    } });
+    const good = await verifyAssertion(skCredential.spki, a.response.authenticatorData, a.response.clientDataJSON, a.response.signature);
+    const counter = new DataView(a.response.authenticatorData).getUint32(33);
+    setOut("sk-out", good ? `<span class="ok">✓ Logged in.</span> The key signed this page's challenge, and the signature checks out against the key registered a moment ago.\nThe key's login counter reads ${counter}.`
+      : `<span class="bad">✗ The key answered, but its signature does not check out.</span>`);
+    log(`security key: login ${good ? "verified" : "NOT verified"}, counter ${counter}`);
+  } catch (e) { setOut("sk-out", `<span class="bad">Not logged in.</span> ${esc(skWhy(e))}`); log(`security key: login: ${e.message}`); }
 }
 
 function guard(fn) {
@@ -738,14 +878,47 @@ function theme(set) {
   $("b-theme").textContent = t === "light" ? "Dark" : "Light";
 }
 
+// Tabs. The one drawing of the board moves to whichever of Explore and Sign is showing.
+// A link to a tab (#sign) or to something inside one (#s-check) opens the right tab.
+const TABS = ["explore", "verify", "sign", "firmware", "antelope", "seckey", "case", "projects"];
+const UNDER = { sign: "projects", firmware: "projects", antelope: "projects", seckey: "projects" };      // screens that belong to the Projects tab
+function showTab(name, remember = true) {
+  for (const t of TABS) $(t).hidden = t !== name;
+  const nav = UNDER[name] ?? name;
+  for (const b of $("tabs").children) { const on = b.dataset.tab === nav; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); }
+  if ($(`slot-${name}`)) $(`slot-${name}`).append($("board-card"));
+  if (remember) history.replaceState(null, "", `#${name}`);
+}
+function route() {
+  const id = location.hash.slice(1);
+  // A screen opens at its top: the browser would otherwise keep the scroll position of the screen before.
+  if (TABS.includes(id)) { showTab(id, false); window.scrollTo({ top: 0, behavior: "instant" }); return; }
+  const target = id ? $(id) : null, panel = target?.closest(".panel");
+  if (panel) { showTab(panel.id, false); target.scrollIntoView(); }
+  else if (!target) showTab("explore", false);
+}
+
+// The "back to projects" strip sticks just under the header, whose height changes when its chips wrap.
+const header = document.querySelector("header.bar");
+const setBarHeight = () => document.documentElement.style.setProperty("--bar-h", `${header.offsetHeight}px`);
+new ResizeObserver(setBarHeight).observe(header);
+setBarHeight();
+
 drawPads();
+for (const b of $("tabs").children) b.onclick = () => { showTab(b.dataset.tab); window.scrollTo({ top: 0, behavior: "instant" }); };
+window.addEventListener("hashchange", route);
+route();
 theme();
 $("b-theme").onclick = () => theme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
 $("chip-addr").onclick = () => navigator.clipboard.writeText(address).then(() => {
   $("chip-addr").textContent = "Copied"; setTimeout(() => $("chip-addr").textContent = shorten(address, 4), 1200);
 }).catch(() => {});
-$("f-check").onchange = e => checkFiles([...e.target.files]).catch(err => log(`file check: ${err.message}`));
+for (const box of document.querySelectorAll(".fwbox")) fwInit(box);
+$("b-ant-key").onclick = guard(antelopeKey);
+if (window.PublicKeyCredential) { $("b-sk-register").onclick = guard(skRegister); $("b-sk-login").onclick = guard(skLogin); }
+else { $("sk-support").hidden = false; $("b-sk-register").disabled = true; }
 $("b-sim").onclick = guard(simulate);
+$("b-sim2").onclick = guard(async () => { showTab("sign"); window.scrollTo(0, 0); await simulate(); });
 $("b-sign-msg").onclick = guard(signMessage);
 $("b-sign-tx").onclick = guard(signTx);
 $("b-broadcast").onclick = guard(broadcast);
@@ -795,4 +968,4 @@ export function selfTest() {
   return out;
 }
 // For tests in the console: the encoders are pure functions.
-window.dabao = { PIN_FUNCTIONS, FIRMWARE, checkFiles, cborEncode, cborDecode, customRequest, signRequest, Tag, hexlify, parseAudit, checkAudit, KNOWN_BUILDS, selfTest };
+window.dabao = { PIN_FUNCTIONS, FIRMWARE_SETS, fwAdd, derToRaw, verifyAssertion, cborEncode, cborDecode, customRequest, signRequest, Tag, hexlify, parseAudit, checkAudit, KNOWN_BUILDS, selfTest };

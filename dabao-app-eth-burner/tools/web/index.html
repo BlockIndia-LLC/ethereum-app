@@ -33,12 +33,22 @@
     <a class="chip warnchip" href="#limits">Test network only · not audited</a>
     <button id="b-theme" class="chip linkish" title="Switch between dark and light">Light</button>
   </div>
+  <div class="tabstrip">
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" class="tab" data-tab="explore"><b>Explore</b><small>no board needed</small></button>
+    <button role="tab" class="tab" data-tab="verify"><b>Verify</b><small>any Dabao</small></button>
+    <button role="tab" class="tab" data-tab="case"><b>Case</b><small>3D print</small></button>
+    <button role="tab" class="tab" data-tab="projects"><b>Projects</b><small>built on the Dabao</small></button>
+  </nav>
+  </div>
 </header>
 
 <main>
-  <section id="board-card" class="boardcard">
-    <div class="boardgrid">
-      <div>
+  <div class="panel" id="explore">
+    <section class="boardcard">
+      <div class="boardgrid">
+        <div id="slot-explore">
+          <div id="board-card" class="boardwrap">
         <svg id="board" viewBox="14 14 358 188" role="img" aria-label="Drawing of the Dabao board, seen from above with the USB socket on the left">
           <rect class="pcb" x="36" y="24" width="328" height="168" rx="6"/>
           <rect class="usb" x="22" y="72" width="40" height="72" rx="5"/>
@@ -56,34 +66,57 @@
           <div id="meter"><div></div></div>
           <span id="meter-val" class="mono"></span>
         </div>
-        <p class="note center">Touch reading of pad PB1. Untouched it sits near 49; a fingertip pushes it above 54.</p>
-      </div>
+        <p class="note center meternote">Touch reading of pad PB1. Untouched it sits near 49; a fingertip pushes it above 54.</p>
+          </div>
+        </div>
       <aside class="pinpanel">
         <h2>Pin explorer</h2>
         <div id="pin-filters" class="filters"></div>
         <div id="pin-info" class="pininfo"><p class="note">Click a pad on the board, or pick a function above.</p></div>
         <p class="legend note"><span class="dot d-io"></span>input/output <span class="dot d-touch"></span>also a touch pad <span class="dot d-pwr"></span>power and control <span class="dot d-gnd"></span>ground</p>
       </aside>
-    </div>
+      </div>
+    </section>
+    <p class="pointer">Curious what the board can do? <a href="#projects">See the projects built on it</a>, or <a href="#sign">watch a signature being approved by touch</a> on a simulated board.</p>
+  </div>
+
+  <div class="panel" id="verify" hidden>
+  <section id="s-check">
+    <h2>Check your board <span class="tag">any Dabao</span></h2>
+    <p class="note">The first code the chip runs is its bootloader. This reads the fingerprints (SHA-512) the bootloader reports for its two stages and compares them with builds that were rebuilt from the public source. It works on a board as it comes, with no firmware of ours.</p>
+    <p class="note">Put the board in its bootloader: hold PROG, tap RESET, release PROG (a drive named BAOCHIP shows up). Then click "Read and check" and pick the board's serial port.</p>
+    <p id="serial-support" class="bad" hidden>This browser has no Web Serial. Use Chrome or Edge on a computer.</p>
+    <button id="b-check">Read and check</button>
+    <button id="b-to-boot" class="quiet" disabled>Restart into the bootloader</button>
+    <button id="b-to-signer" class="quiet" disabled>Start the signer again</button>
+    <p class="note gap-top">The two quieter buttons are for a board running the signer firmware: they move it into the bootloader and back without touching the board.</p>
+    <div class="out" id="c-out"></div>
   </section>
 
+  </div>
+
+  <div class="panel" id="sign" hidden>
+    <p class="crumbs"><a class="back" href="#projects">&larr; All projects</a> <span>Touch-to-confirm signer</span>
+      <a class="sub on" href="#sign">Sign</a><a class="sub" href="#firmware">Firmware</a></p>
+    <div class="signgrid">
+      <section class="boardcard"><div id="slot-sign"></div></section>
   <section id="s-connect" class="start">
     <div class="start-row">
       <div class="start-text">
-        <h2>Get started</h2>
+        <h2>Connect</h2>
         <p id="support" class="bad" hidden>This browser has no WebHID. Use Chrome or Edge on a computer. You can still try the simulated board.</p>
-        <p class="note">With the <a href="#s-install">signer firmware</a> on your board: plug it in, click Connect and pick "Dabao HID". The page finds the board by itself next time. A stock board, without our firmware? Go to <a href="#s-check">Check your board</a>.</p>
+        <p class="note">The Explore and Verify tabs work with any Dabao, whatever firmware it runs. Signing is one of our projects, for boards running the <a href="#s-install">signer firmware</a>: if yours does, click Connect signer and pick "Dabao HID"; the page finds it by itself next time. No signer? The simulated board shows how it works.</p>
       </div>
       <div class="start-buttons">
-        <button id="b-connect">Connect board</button>
+        <button id="b-connect">Connect signer</button>
         <button id="b-sim" class="quiet">Try without a board</button>
       </div>
     </div>
     <div id="connect-help" class="help" hidden>
-      <p><b>No signer was picked.</b> The Connect list only shows boards that run the signer firmware. If it was empty, your board is plugged in but doing something else, or is not plugged in.</p>
+      <p><b>No signer found, and that is fine.</b> That list only shows boards running our signer firmware, and signing is the only part of this page that needs it. With your board as it is you can use the pin explorer, <a href="#s-check">check the bootloader</a>, and see how signing works with the simulated board.</p>
       <button id="b-identify" class="quiet small">Find out what my board is running</button>
       <p id="identify-out" class="gap-top"></p>
-      <p class="note">What you can do: <a href="#s-install">install the signer firmware</a> · <a href="#s-check">check the bootloader</a> (any Dabao) · try the simulated board with the button above · use the pin explorer, which needs no board.</p>
+      <p class="note">Only if you want to try signing on real hardware: the <a href="#s-install">optional signer firmware</a>.</p>
     </div>
     <dl id="info" class="gap-top" hidden>
       <dt>Signer version</dt><dd id="i-version">–</dd>
@@ -93,9 +126,11 @@
     </dl>
   </section>
 
+    </div>
+
   <div class="two">
     <section id="s-message" disabled>
-      <h2>Sign a message</h2>
+      <h2>Sign a message <span class="tag">signer or simulated board</span></h2>
       <label for="m-text">Message</label>
       <input type="text" id="m-text" value="Hello from a Dabao">
       <button id="b-sign-msg">Sign on the board</button>
@@ -103,7 +138,7 @@
     </section>
 
     <section id="s-tx" disabled>
-      <h2>Send a test transaction</h2>
+      <h2>Send a test transaction <span class="tag">signer or simulated board</span></h2>
       <label for="t-to">To</label>
       <input type="text" id="t-to" class="mono" placeholder="0x…">
       <label for="t-amount">Amount (Sepolia ETH)</label>
@@ -116,33 +151,265 @@
   </div>
 
   <div id="receipts"></div>
+  </div>
 
+  <div class="panel" id="firmware" hidden>
+    <p class="crumbs"><a class="back" href="#projects">&larr; All projects</a> <span>Touch-to-confirm signer</span>
+      <a class="sub" href="#sign">Sign</a><a class="sub on" href="#firmware">Firmware</a></p>
   <section id="s-install">
-    <h2>Install the signer <span class="tag">ready-made firmware</span></h2>
-    <p class="note">The signing parts of this page need the signer firmware on your board. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner#readme" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
+    <h2>The signer firmware <span class="tag">optional</span></h2>
+    <p class="note">You do not need this to use the page. It is only for trying signatures on real hardware, and it replaces the firmware on your board, so skip it if you are happy with what your board runs. If you do want it, you can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner#readme" rel="noopener">build it from source</a>, or use the three ready-made files. The signer builds on <a href="https://github.com/btchip/ethereum-app" rel="noopener">btchip's original</a>; the README says who wrote what.</p>
     <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now.</p>
     <ol class="steps">
       <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/signer-v0.5.0" rel="noopener">signer 0.5.0 release</a>.</li>
-      <li>Check them here before you use them: <input type="file" id="f-check" accept=".uf2" multiple></li>
+      <li>Check them here before you use them: 
+        <div class="fwbox" data-set="signer">
+          <label class="drop"><input type="file" accept=".uf2" multiple><b>Drop the three files here</b><span>or click to choose them</span></label>
+          <div class="slots"></div>
+          <div class="fwbar"><div></div></div>
+          <p class="fwmsg">Waiting for the files.</p>
+          <ul class="strays"></ul>
+        </div></li>
       <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
       <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
-      <li>Press PROG to start the signer, then click Connect board above.</li>
+      <li>Press PROG to start the signer, then go to <a href="#sign">Sign</a> and click Connect signer.</li>
     </ol>
-    <div class="out" id="f-out"></div>
     <p class="note gap-top">The check compares each file's fingerprint (SHA-256) with the one published for the release, inside your browser; the files are not sent anywhere. It shows that your download is the published file. It does not show the file matches the source: this build cannot be reproduced byte for byte yet.</p>
   </section>
 
-  <section id="s-check">
-    <h2>Check your board <span class="tag">any Dabao</span></h2>
-    <p class="note">The first code the chip runs is its bootloader. This reads the fingerprints (SHA-512) the bootloader reports for its two stages and compares them with builds that were rebuilt from the public source. It works on a board as it comes, with no firmware of ours.</p>
-    <p class="note">Put the board in its bootloader: hold PROG, tap RESET, release PROG (a drive named BAOCHIP shows up). Then click "Read and check" and pick the board's serial port.</p>
-    <p id="serial-support" class="bad" hidden>This browser has no Web Serial. Use Chrome or Edge on a computer.</p>
-    <button id="b-check">Read and check</button>
-    <button id="b-to-boot" class="quiet" disabled>Restart into the bootloader</button>
-    <button id="b-to-signer" class="quiet" disabled>Start the signer again</button>
-    <p class="note gap-top">The two quieter buttons are for a board running the signer firmware: they move it into the bootloader and back without touching the board.</p>
-    <div class="out" id="c-out"></div>
-  </section>
+  </div>
+
+  <div class="panel" id="antelope" hidden>
+    <p class="crumbs"><a class="back" href="#projects">&larr; All projects</a> <span>Antelope signer</span></p>
+    <section>
+      <p class="badge b-ok">Works on a board</p>
+      <h2>Antelope signer <span class="tag">XPR Network, Telos</span></h2>
+      <p>The touch-to-confirm signer, extended to Antelope chains. The board makes one more key, on the path the Ledger EOS app uses (<code>m/44'/194'/0'/0/0</code>), and signs an Antelope transaction after a touch on pad PB1. It still signs Ethereum, and an Antelope request can never use the Ethereum key.</p>
+      <p class="note">It extends the same signer, so it also builds on <a href="https://github.com/btchip/ethereum-app" rel="noopener">btchip's original</a>. Test networks only: as with Ethereum, the touch says "sign", not "sign this".</p>
+    </section>
+
+    <div class="two">
+      <section>
+        <h2>Show my key <span class="tag">needs this firmware</span></h2>
+        <p class="note">Reads the board's Antelope public key. Nothing is signed and no touch is needed. An Antelope account is a name, not an address: to sign for an account, this key has to be set as one of the account's keys.</p>
+        <button id="b-ant-key">Read the board's key</button>
+        <div class="out" id="ant-out"></div>
+        <p class="note gap-top">Signing a transaction from this page is not built yet. It is done with the command-line client in the source, which builds the transaction with Wharfkit.</p>
+      </section>
+      <section>
+        <h2>Signed on test networks</h2>
+        <p class="note">Each was signed by the board after a touch, from a test account whose only key is the board's key, and executed by the network.</p>
+        <ul class="files">
+          <li><a href="https://testnet.explorer.xprnetwork.org/transaction/d6925271b3d27381f0bf8efb93fb4a1825e0313f96eab5c7c05d641bdb4d7755" rel="noopener" target="_blank">XPR Network testnet</a><span class="note">A transfer of 0.0001 XPR.</span></li>
+          <li><a href="https://testnet.explorer.xprnetwork.org/transaction/539be56ffd84b01fb18c10be2fb80001345195efefec5379f67d36371bd8b317" rel="noopener" target="_blank">XPR Network testnet</a><span class="note">A faucet claim, which gave the account 1000 test XPR.</span></li>
+          <li><a href="https://testnet.telos.net/v2/history/get_transaction?id=82eff55b516ecfe5c831857b07e4b496b0ad945ea29f282f0f58c6372fbf60b2" rel="noopener" target="_blank">Telos testnet</a><span class="note">A transfer of 0.0001 TLOS.</span></li>
+        </ul>
+      </section>
+    </div>
+
+    <section>
+      <h2>How it works, and its limits</h2>
+      <ul class="plain">
+        <li>The board hashes the network's chain id and the transaction and signs that, which is what a node checks. It does not look inside the transaction.</li>
+        <li>Only paths under <code>m/44'/194'</code> are accepted for Antelope, so the two kinds of key stay apart.</li>
+        <li>A node only accepts "canonical" signatures; the board makes a new one until it is.</li>
+        <li>Tested on one board, on the XPR Network and Telos test networks, driven from a command-line client. Not tested: other Antelope chains, a second board.</li>
+      </ul>
+      <p class="links"><a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/antelope-signer/dabao-app-eth-burner#antelope-xpr-network-and-telos" rel="noopener">Full notes and source (branch antelope-signer)</a></p>
+    </section>
+
+    <section>
+      <h2>Firmware <span class="tag">optional</span></h2>
+      <p class="note">Signer 0.6.0: everything in the touch-to-confirm signer, plus Antelope. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/antelope-signer/dabao-app-eth-burner#readme" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
+      <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now.</p>
+      <ol class="steps">
+        <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/antelope-signer-v0.6.0" rel="noopener">release antelope-signer-v0.6.0</a>.</li>
+        <li>Check them here before you use them: 
+        <div class="fwbox" data-set="antelope">
+          <label class="drop"><input type="file" accept=".uf2" multiple><b>Drop the three files here</b><span>or click to choose them</span></label>
+          <div class="slots"></div>
+          <div class="fwbar"><div></div></div>
+          <p class="fwmsg">Waiting for the files.</p>
+          <ul class="strays"></ul>
+        </div></li>
+        <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
+        <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
+        <li>Press PROG to start it.</li>
+      </ol>
+      <p class="note gap-top">The check compares each file's fingerprint (SHA-256) with the published one, inside your browser. It shows that your download is the published file, not that the file matches the source: these builds cannot be reproduced byte for byte yet.</p>
+    </section>
+  </div>
+
+  <div class="panel" id="seckey" hidden>
+    <p class="crumbs"><a class="back" href="#projects">&larr; All projects</a> <span>Security key</span></p>
+    <section>
+      <p class="badge b-ok">Works on a board</p>
+      <h2>Security key <span class="tag">FIDO U2F</span></h2>
+      <p>Turns the board into a USB security key, the kind a website asks you to touch when you sign in. A site registers the key once and later asks it to sign each login; both need a fresh touch on pad PB1. Nothing is stored per website: the key holds one secret, made by the chip, and works out each site's key from it.</p>
+      <p class="note">A separate firmware from the signer; a board runs one or the other. Test accounts only: the test board is in developer mode, where anyone holding it can load another program and read its secrets.</p>
+    </section>
+
+    <div class="two">
+      <section>
+        <h2>Try a login <span class="tag">needs a security key</span></h2>
+        <p class="note">This page plays the website: it registers a key, then asks it to sign a login and checks the signature. With a Dabao running this firmware, touch pad PB1 when the browser asks. Any USB security key works here; nothing is sent to a server and nothing is kept after you leave.</p>
+        <p id="sk-support" class="bad" hidden>This browser cannot talk to security keys.</p>
+        <button id="b-sk-register">1. Register</button>
+        <button id="b-sk-login" class="quiet" disabled>2. Log in</button>
+        <div class="out" id="sk-out"></div>
+      </section>
+      <section>
+        <h2>Tested</h2>
+        <ul class="plain">
+          <li>On <a href="https://webauthn.io" rel="noopener" target="_blank">webauthn.io</a>, a public test site: registered, then logged in, each after a touch.</li>
+          <li>In WebAuth, the XPR Network wallet, on the test network: created an account whose only key is the board's key, and approved a <a href="https://testnet.explorer.xprnetwork.org/transaction/bd36d65f71f88523c3ffb72f8f5d1059fb9d6d4bf77be17d05ee4beb36f315be" rel="noopener" target="_blank">transaction</a> with a touch.</li>
+          <li>One board, firmware 0.1.1, Chrome on Windows 11.</li>
+        </ul>
+        <p class="note">Not tested: another browser or operating system, a second board.</p>
+      </section>
+    </div>
+
+    <section>
+      <h2>How it works, and its limits</h2>
+      <ul class="plain">
+        <li><b>Two processes.</b> A front desk talks to the computer over USB. An approver alone holds the secret, reads the touch pad and signs. The chip keeps their memory apart, so a bug in the part that faces the computer cannot read the secret or skip the touch.</li>
+        <li><b>A fresh touch each time.</b> A finger already resting on the pad approves nothing: it has to leave and come back, and one touch approves one request.</li>
+        <li><b>U2F only.</b> No PIN and no passkeys stored on the key, so sites that require those cannot use it.</li>
+        <li><b>No backup.</b> If the board is lost or erased, every registration is gone.</li>
+        <li><b>Nothing shows what is approved.</b> The touch says yes to whatever the computer asked; the browser is what tells the key which site is asking.</li>
+      </ul>
+      <p class="links"><a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/security-key/dabao-app-security-key#readme" rel="noopener">Full notes and source (branch security-key)</a></p>
+    </section>
+
+    <section>
+      <h2>Firmware <span class="tag">optional</span></h2>
+      <p class="note">Security key 0.1.1. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/security-key/dabao-app-security-key#readme" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
+      <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now.</p>
+      <ol class="steps">
+        <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/security-key-v0.1.1" rel="noopener">release security-key-v0.1.1</a>.</li>
+        <li>Check them here before you use them: 
+        <div class="fwbox" data-set="seckey">
+          <label class="drop"><input type="file" accept=".uf2" multiple><b>Drop the three files here</b><span>or click to choose them</span></label>
+          <div class="slots"></div>
+          <div class="fwbar"><div></div></div>
+          <p class="fwmsg">Waiting for the files.</p>
+          <ul class="strays"></ul>
+        </div></li>
+        <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
+        <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
+        <li>Press PROG to start it.</li>
+      </ol>
+      <p class="note gap-top">The check compares each file's fingerprint (SHA-256) with the published one, inside your browser. It shows that your download is the published file, not that the file matches the source: these builds cannot be reproduced byte for byte yet.</p>
+    </section>
+  </div>
+
+  <div class="panel" id="case" hidden>
+    <section>
+      <h2>A case to print <span class="tag">any Dabao without headers</span></h2>
+      <div class="casegrid">
+        <a href="case/render.png" target="_blank" rel="noopener"><img class="caseimg" src="case/render.png" alt="Four views of the two-part case: closed, lid off with the board inside, from above, and from the USB end" width="1520" height="1280"></a>
+        <div>
+          <p>A two-part, snap-together case for the bare board, about 25 x 45 x 9 mm. Nothing to glue or screw.</p>
+          <ul class="plain">
+            <li><b>PROG and RESET stay pressable</b> through springy fingers in the lid, both labelled.</li>
+            <li><b>Touch pad PB1 stays open</b> through a slot on the side, so touch-to-confirm still works.</li>
+            <li><b>USB-C notch</b> with room for the plug.</li>
+            <li><b>Keyring loop</b>, and a name sunk into the underside that you can change.</li>
+          </ul>
+          <p class="warn"><b>Not printed yet in this version.</b> The fit test and a first full case were printed and fit a real board. This version adds a firmer latch, bigger lettering, bevelled edges and the keyring loop, and has not been printed. Print the fit test first.</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="two">
+      <section>
+        <h2>Files</h2>
+        <ul class="files">
+          <li><a href="case/dabao_fit_test.stl" download>dabao_fit_test.stl</a><span class="note">Thin test tray and cover. Print this first, under 15 minutes.</span></li>
+          <li><a href="case/dabao_case_base.stl" download>dabao_case_base.stl</a><span class="note">The base, the right way up for printing.</span></li>
+          <li><a href="case/dabao_case_lid.stl" download>dabao_case_lid.stl</a><span class="note">The lid, already upside down for printing.</span></li>
+          <li><a href="case/dabao_case.scad" download>dabao_case.scad</a><span class="note">The design itself (OpenSCAD). Every size is a named number at the top.</span></li>
+        </ul>
+        <p class="note"><a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner/tools/web/case#readme" rel="noopener">Full notes</a>: the fit test, what to change if something is tight or loose, and what has been checked.</p>
+      </section>
+      <section>
+        <h2>Print settings</h2>
+        <dl>
+          <dt>Material</dt><dd>PLA, 0.4 mm nozzle, textured plate</dd>
+          <dt>Layer height</dt><dd>0.20 mm</dd>
+          <dt>Walls and infill</dt><dd>3 walls, 15% infill</dd>
+          <dt>Supports, brim</dt><dd>None</dd>
+          <dt>Orientation</dt><dd>As the files load</dd>
+          <dt>Time</dt><dd>About 15 to 20 minutes per part</dd>
+        </dl>
+        <p class="note gap-top">Designed on a Bambu Lab A1 mini. Sizes come from Baochip's published board file, so check that the back of your board reads "v3e 02/26".</p>
+      </section>
+    </div>
+  </div>
+
+  <div class="panel" id="projects" hidden>
+    <section>
+      <h2>What we have built on the Dabao</h2>
+      <p class="note">Experiments by BlocksIndia on the Baochip-1x, each with its honest state and what it builds on. Every one is a separate firmware: a board runs one at a time, and loading one replaces what was there. All are for test networks and test accounts only.</p>
+    </section>
+    <div class="cards">
+      <article class="card h-gold">
+        <div class="card-top">
+          <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="10" opacity=".45"/></svg></span>
+          <span class="status s-ok">Works on a board</span>
+        </div>
+        <h3>Touch-to-confirm signer</h3>
+        <p class="lead">Nothing is signed until a finger touches the board. Builds on the bare-Dabao Ethereum signer by <a href="https://github.com/btchip/ethereum-app" rel="noopener">btchip</a>; we added the touch, a two-process split and a sealed keystore.</p>
+        <ul class="chips"><li>Ethereum</li><li>Touch on PB1</li><li>Sepolia testnet</li></ul>
+        <p class="fine">Tested on one board. Try it here, with a board or without one.</p>
+        <div class="card-foot"><a class="go" href="#sign">Open the signer <span aria-hidden="true">&rarr;</span></a><button id="b-sim2" class="ghost">Try without a board</button><a class="src" href="https://github.com/BlockIndia-LLC/ethereum-app/tree/touch-confirm/dabao-app-eth-burner" rel="noopener">Source</a></div>
+      </article>
+      <article class="card h-teal">
+        <div class="card-top">
+          <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="8" width="11" height="8" rx="4"/><rect x="10.5" y="8" width="11" height="8" rx="4"/></svg></span>
+          <span class="status s-ok">Works on a board</span>
+        </div>
+        <h3>Antelope signer</h3>
+        <p class="lead">The same touch-to-confirm signer, extended to XPR Network and Telos, with its own key on the path the Ledger EOS app uses.</p>
+        <ul class="chips"><li>XPR Network</li><li>Telos</li><li>Also Ethereum</li></ul>
+        <p class="fine">Signed on both test networks. The page reads the board's key; signing uses a command-line client.</p>
+        <div class="card-foot"><a class="go" href="#antelope">Open <span aria-hidden="true">&rarr;</span></a><a class="src" href="https://github.com/BlockIndia-LLC/ethereum-app/tree/antelope-signer/dabao-app-eth-burner" rel="noopener">Source</a></div>
+      </article>
+      <article class="card h-violet">
+        <div class="card-top">
+          <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="12" r="4.5"/><path d="M12 12h9.5M17.5 12v4M21 12v3"/></svg></span>
+          <span class="status s-ok">Works on a board</span>
+        </div>
+        <h3>Security key</h3>
+        <p class="lead">Turns the board into a USB security key, the kind a website asks you to touch when you sign in.</p>
+        <ul class="chips"><li>FIDO U2F</li><li>Touch on PB1</li><li>Try a login</li></ul>
+        <p class="fine">Tested on webauthn.io and in the XPR Network wallet, in Chrome on Windows. U2F only, not FIDO2.</p>
+        <div class="card-foot"><a class="go" href="#seckey">Open <span aria-hidden="true">&rarr;</span></a><a class="src" href="https://github.com/BlockIndia-LLC/ethereum-app/tree/security-key/dabao-app-security-key" rel="noopener">Source</a></div>
+      </article>
+      <article class="card h-blue">
+        <div class="card-top">
+          <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="12" r="6"/><circle cx="15.5" cy="12" r="6"/></svg></span>
+          <span class="status s-test">Feasibility test</span>
+        </div>
+        <h3>MPC signing</h3>
+        <p class="lead">Two-party signing, where no single device ever holds the whole key. The test runs both sides of a 2-of-2 FROST signature on the chip.</p>
+        <ul class="chips"><li>FROST</li><li>secp256k1</li><li>Schnorr</li></ul>
+        <p class="fine">Not a product: both key shares sit in the same memory, and no second party is built. Source not published yet.</p>
+        <div class="card-foot"><span class="nogo">No page yet</span></div>
+      </article>
+      <article class="card h-orange">
+        <div class="card-top">
+          <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="13" rx="2.5"/><path d="M7 9.5h10M7 13h6M9 20.5h6"/></svg></span>
+          <span class="status s-wip">In progress</span>
+        </div>
+        <h3>Display signer</h3>
+        <p class="lead">A small screen on the board's pins, so the signer can show the amount and the address before the touch.</p>
+        <ul class="chips"><li>1.3 inch display</li><li>SPI</li></ul>
+        <p class="fine">The wiring has been worked out against the board's pins. Nothing has been shown on a screen yet.</p>
+        <div class="card-foot"><span class="nogo">No page yet</span></div>
+      </article>
+    </div>
+  </div>
 
   <details class="fold">
     <summary>Log</summary>
@@ -156,8 +423,8 @@
   </section>
 
   <footer>
-    <p>Dabao Workbench is a community project by BlocksIndia, open source under Apache 2.0: <a href="https://github.com/BlockIndia-LLC/ethereum-app" rel="noopener">github.com/BlockIndia-LLC/ethereum-app</a>. Found a bootloader version it does not know, or something that breaks? Open an issue there.</p>
-    <p>Not affiliated with or endorsed by Baochip or CrossBar. "Dabao" and "Baochip" are names of their board and chip.</p>
+    <p>Dabao Workbench is a community project by BlocksIndia, open source under Apache 2.0: <a href="https://github.com/BlockIndia-LLC/ethereum-app" rel="noopener">github.com/BlockIndia-LLC/ethereum-app</a>. The signer it talks to builds on the <a href="https://github.com/btchip/ethereum-app" rel="noopener">Universal Ethereum Signer by btchip</a>. The chip, the board and Xous are the work of Baochip and the Xous project. Found a bootloader version it does not know, or something that breaks? Open an issue there.</p>
+    <p>Not affiliated with or endorsed by Baochip, CrossBar or btchip. "Dabao" and "Baochip" are names of their board and chip.</p>
   </footer>
 </main>
 
