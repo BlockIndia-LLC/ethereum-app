@@ -303,6 +303,90 @@
     </section>
   </div>
 
+  <div class="panel" id="display" hidden>
+    <p class="crumbs"><a class="back" href="#projects">&larr; All projects</a> <span>Display signer</span></p>
+    <section>
+      <p class="badge b-ok">Works on a board</p>
+      <h2>Display signer <span class="tag">shows what it signs</span></h2>
+      <p>The touch-to-confirm signer with a small screen. Before the touch pad is watched, the board shows the request: the amount, the full address it goes to, the network and the highest fee. You read it on the board, then touch pad PB1 to approve. Afterwards it shows SIGNED or NOT APPROVED.</p>
+      <p class="note">This answers the signer's biggest gap, a touch that approves something unseen. It extends the same signer, so it also builds on <a href="https://github.com/btchip/ethereum-app" rel="noopener">btchip's original</a>. Test networks only.</p>
+    </section>
+
+    <section>
+      <h2>On the test board</h2>
+      <div class="shots">
+        <figure><a href="display/screen-request.jpg" target="_blank" rel="noopener"><img src="display/screen-request.jpg" width="720" height="640" loading="lazy" alt="The display shows SIGN TRANSACTION, Send 0.0001 ETH, the recipient address over three lines, Sepolia testnet, the maximum fee and Touch pad to approve"></a><figcaption>Before the touch: the request.</figcaption></figure>
+        <figure><a href="display/screen-signed.jpg" target="_blank" rel="noopener"><img src="display/screen-signed.jpg" width="900" height="600" loading="lazy" alt="The display shows SIGNED and the board's own address"></a><figcaption>After it: signed.</figcaption></figure>
+        <figure><a href="display/screen-setup.jpg" target="_blank" rel="noopener"><img src="display/screen-setup.jpg" width="1200" height="700" loading="lazy" alt="A Dabao on a breadboard, eight jumper wires, and the display in a printed holder showing SIGNED"></a><figcaption>The whole setup: board, eight wires, display.</figcaption></figure>
+      </div>
+      <p class="note gap-top">Photographs of the test board, taken on 3 December 2026 during a real transaction on the Sepolia test network. The white shell around the display is a printed holder.</p>
+    </section>
+
+    <div class="two">
+      <section>
+        <h2>What the screen shows</h2>
+        <ul class="plain">
+          <li><b>A transaction:</b> the amount, the full recipient address over three lines, the network and the highest fee.</li>
+          <li><b>A message:</b> its text. A long one is cut, and the screen says so.</li>
+          <li><b>Typed data:</b> its fingerprint (the EIP-712 digest), not the fields.</li>
+          <li><b>A contract call:</b> the length of its data and its first four bytes. The data is not decoded.</li>
+          <li><b>Between requests:</b> READY and the board's own address.</li>
+        </ul>
+        <p class="note">A request that does not fit the screen's ten lines is refused, not shown in part.</p>
+        <p class="links"><a href="#sign">Sign with it from this page &rarr;</a></p>
+      </section>
+      <section>
+        <h2>Wiring <span class="tag">eight wires</span></h2>
+        <p class="note">The display is a Waveshare Pico-LCD-1.3 (240 x 240, ST7789VW). Its pins on the left, the Dabao's on the right. The board needs headers soldered on.</p>
+        <dl>
+          <dt>VSYS</dt><dd>VSYS</dd>
+          <dt>GND</dt><dd>GND</dd>
+          <dt>BL</dt><dd>3V3</dd>
+          <dt>DC</dt><dd>PC2</dd>
+          <dt>CS</dt><dd>PC1</dd>
+          <dt>CLK</dt><dd>PC0</dd>
+          <dt>DIN</dt><dd>PB14</dd>
+          <dt>RST</dt><dd>PB13</dd>
+        </dl>
+        <p class="note gap-top">Find each pad on the <a href="#explore">board in Explore</a>.</p>
+      </section>
+    </div>
+
+    <section>
+      <h2>How it works, and its limits</h2>
+      <ul class="plain">
+        <li><b>The chip draws the screen itself.</b> One of the Baochip-1x's small BIO cores runs a short program that sends the picture to the display. The touch pad uses another BIO core at the same time.</li>
+        <li><b>What is shown is what is signed.</b> The approver, the process that holds the key, decodes the request and draws it. The part that talks to the computer never touches the screen.</li>
+        <li><b>The screen is something to read, not a lock.</b> The display cannot answer back, so the firmware does not notice one that is unplugged or miswired.</li>
+        <li><b>It gives up the serial console.</b> PB13 and PB14 are also the console's pins, so "Find out what my board is running" cannot name this firmware.</li>
+        <li><b>Almost no room left.</b> A Dabao has 893 KB for apps and this build uses 881 KB. Nothing on the board checks the size: a first build that was too big simply never started.</li>
+        <li><b>Tested</b> on one board: a Sepolia transaction sent from this page was shown, approved by touch and signed (version 0.7.0). Version 0.7.1 only makes the fee line brighter. Not tested on the board: a request left to time out, messages, typed data and contract calls.</li>
+      </ul>
+      <p class="links"><a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/screen/dabao-app-eth-burner#with-a-screen" rel="noopener">Full notes and source (branch screen)</a></p>
+    </section>
+
+    <section>
+      <h2>Firmware <span class="tag">optional</span></h2>
+      <p class="note">Signer 0.7.1: the touch-to-confirm signer, built with the screen. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/screen/dabao-app-eth-burner#with-a-screen" rel="noopener">build it from source</a>, or use the three ready-made files. Without a display wired up it still signs; you just see nothing.</p>
+      <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now.</p>
+      <ol class="steps">
+        <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/display-signer-v0.7.1" rel="noopener">release display-signer-v0.7.1</a>.</li>
+        <li>Check them here before you use them:
+        <div class="fwbox" data-set="display">
+          <label class="drop"><input type="file" accept=".uf2" multiple><b>Drop the three files here</b><span>or click to choose them</span></label>
+          <div class="slots"></div>
+          <div class="fwbar"><div></div></div>
+          <p class="fwmsg">Waiting for the files.</p>
+          <ul class="strays"></ul>
+        </div></li>
+        <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
+        <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
+        <li>Press PROG to start it.</li>
+      </ol>
+      <p class="note gap-top">The check compares each file's fingerprint (SHA-256) with the published one, inside your browser. It shows that your download is the published file, not that the file matches the source: these builds cannot be reproduced byte for byte yet.</p>
+    </section>
+  </div>
+
   <div class="panel" id="case" hidden>
     <section>
       <h2>A case to print <span class="tag">any Dabao without headers</span></h2>
@@ -400,13 +484,13 @@
       <article class="card h-orange">
         <div class="card-top">
           <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="13" rx="2.5"/><path d="M7 9.5h10M7 13h6M9 20.5h6"/></svg></span>
-          <span class="status s-wip">In progress</span>
+          <span class="status s-ok">Works on a board</span>
         </div>
         <h3>Display signer</h3>
-        <p class="lead">A small screen on the board's pins, so the signer can show the amount and the address before the touch.</p>
-        <ul class="chips"><li>1.3 inch display</li><li>SPI</li></ul>
-        <p class="fine">The wiring has been worked out against the board's pins. Nothing has been shown on a screen yet.</p>
-        <div class="card-foot"><span class="nogo">No page yet</span></div>
+        <p class="lead">The signer with a small screen: the board shows the amount, the full address, the network and the fee before you touch to approve.</p>
+        <ul class="chips"><li>Ethereum</li><li>1.3 inch display</li><li>Touch on PB1</li></ul>
+        <p class="fine">Tested on one board with a Sepolia transaction. Messages and contract calls have not been tried on the screen yet.</p>
+        <div class="card-foot"><a class="go" href="#display">Open <span aria-hidden="true">&rarr;</span></a><a class="src" href="https://github.com/BlockIndia-LLC/ethereum-app/tree/screen/dabao-app-eth-burner" rel="noopener">Source</a></div>
       </article>
     </div>
   </div>

@@ -718,6 +718,10 @@ export const FIRMWARE_SETS = {
     "loader.uf2": LOADER,
     "xous.uf2": "6d9207770d618fad0bf00d0f0f566685b6c69bd016b71cad4cbccb199c34feff",
     "apps.uf2": "46fec7fe67588894504e3fadaa53a585fe053411f31ab10db3a29694ff5eadf6" } },
+  display: { label: "display signer 0.7.1", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "dd3ed902007d5a30aede44b98d3859873be050b13c3cf4208a9fd7413a2b929d",
+    "apps.uf2": "747746880979939947e72c00399688a5a6b1f74e096ffc2d1c275a471b529f97" } },
 };
 
 // The file check: one slot per file of a project. Files are dropped or chosen, fingerprinted in the
@@ -880,8 +884,8 @@ function theme(set) {
 
 // Tabs. The one drawing of the board moves to whichever of Explore and Sign is showing.
 // A link to a tab (#sign) or to something inside one (#s-check) opens the right tab.
-const TABS = ["explore", "verify", "sign", "firmware", "antelope", "seckey", "case", "projects"];
-const UNDER = { sign: "projects", firmware: "projects", antelope: "projects", seckey: "projects" };      // screens that belong to the Projects tab
+const TABS = ["explore", "verify", "sign", "firmware", "antelope", "seckey", "display", "case", "projects"];
+const UNDER = { sign: "projects", firmware: "projects", antelope: "projects", seckey: "projects", display: "projects" };      // screens that belong to the Projects tab
 function showTab(name, remember = true) {
   for (const t of TABS) $(t).hidden = t !== name;
   const nav = UNDER[name] ?? name;
