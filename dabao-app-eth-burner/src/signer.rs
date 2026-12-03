@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::confirm::{self, Confirm, Decision};
 use crate::protocol::{self, ErrorCode, Request, TYPE_CUSTOM, TYPE_ERC4527};
+use crate::screen::{self, Screen};
 use crate::{ipc, transport, VERSION};
 
 /// The burner's seed storage: two 32-byte slots.
@@ -189,6 +190,9 @@ fn load_or_create(slots: &mut impl Slots) -> Zeroizing<[u8; 32]> {
 struct Burner<C: Confirm> {
     seed: Zeroizing<[u8; 64]>,
     confirm: C,
+    screen: Screen,
+    /// The first address, for the screen between requests.
+    address: String,
     /// What this process found about the keystore at boot, for `status`.
     keystore: &'static str,
 }
@@ -218,6 +222,13 @@ fn reboot_soon() -> Result<Vec<u8>, Vec<u8>> {
 }
 
 impl<C: Confirm> Burner<C> {
+    /// The screen between requests. A failure here only goes to the log: the
+    /// next request is refused if the screen still can't be drawn.
+    fn status(&mut self, head: &str, colour: u16) {
+        let lines = screen::status_lines(head, colour, &self.address);
+        self.screen.show(&lines).ok();
+    }
+
     fn node(&self, path: &DerivationPath) -> Result<PublicNode, Vec<u8>> {
         PublicNode::from_seed(&self.seed, path).map_err(|_| error(ErrorCode::InvalidRequest, "invalid path"))
     }
@@ -232,7 +243,9 @@ impl<C: Confirm> Burner<C> {
             }
             Ok(Request::Reboot) => return reboot_soon(),
             Ok(Request::Status) => {
-                return Ok(protocol::encode_frame(TYPE_CUSTOM, &protocol::message_response(self.keystore)));
+                let both = format!("{}
+{}", self.keystore, self.screen.state());
+                return Ok(protocol::encode_frame(TYPE_CUSTOM, &protocol::message_response(&both)));
             }
             _ => return Err(error(ErrorCode::InvalidRequest, "")),
         };
@@ -254,23 +267,34 @@ impl<C: Confirm> Burner<C> {
             return Err(error(ErrorCode::InvalidRequest, "address mismatch: not this device's key"));
         }
         let (how, secs) = (self.confirm.how(), self.confirm.timeout().as_secs());
+        // The request goes on the screen in full before the touch pad is watched.
+        let lines = screen::request_lines(&req, self.confirm.prompt())
+            .map_err(|why| error(ErrorCode::InvalidRequest, &format!("can't show the request: {why}")))?;
+        self.screen.show(&lines).map_err(|why| {
+            log::error!("sign-request {}: the screen failed ({why})", req.derivation_path);
+            error(ErrorCode::NotReady, &format!("can't show the request: {why}"))
+        })?;
         log::info!("sign-request {}: {how} within {secs} s to approve", req.derivation_path);
         match self.confirm.confirm() {
             Decision::Approved => {}
             Decision::TimedOut(seen) => {
                 log::info!("sign-request {}: not approved ({seen})", req.derivation_path);
+                self.status("NOT APPROVED", screen::RED);
                 return Err(error(ErrorCode::UserRejected, &format!("not approved: {how} within {secs} s ({seen})")));
             }
             Decision::Unavailable(why) => {
                 log::error!("sign-request {}: can't ask for approval ({why})", req.derivation_path);
+                self.status("TOUCH PAD FAILED", screen::RED);
                 return Err(error(ErrorCode::NotReady, &format!("can't ask for approval: {why}")));
             }
         }
         let sig = signer_signing::sign_request(&req, &key).map_err(|e| {
             log::error!("signing failed: {e}");
+            self.status("SIGNING FAILED", screen::RED);
             error(ErrorCode::Internal, &e.to_string())
         })?;
         log::info!("sign-request {}: signed", req.derivation_path);
+        self.status("SIGNED", screen::GREEN);
         Ok(protocol::encode_frame(TYPE_ERC4527, &signer_decoding::encode_eth_signature(req.request_id, &sig, None)))
     }
 }
@@ -313,14 +337,19 @@ pub fn run() -> ! {
     let confirm = confirm::Touch::new();
     #[cfg(not(target_os = "xous"))]
     let confirm = confirm::HostFile::new();
-    let mut burner = Burner { seed, confirm, keystore };
+    // after the touch pad: the screen adds its pins to the BIO mapping without
+    // disturbing the pad's
+    let screen = Screen::new();
+    let mut burner = Burner { seed, confirm, screen, address: String::new(), keystore };
     let first = [(44, true), (60, true), (0, true), (0, false), (0, false)];
     let path = DerivationPath {
         components: first.iter().map(|&(index, hardened)| signer_core::ChildNumber { index, hardened }).collect(),
     };
     if let Ok(node) = burner.node(&path) {
-        log::info!("burner address m/44'/60'/0'/0/0: {}", node.address().to_checksum(None));
+        burner.address = node.address().to_checksum(None);
+        log::info!("burner address m/44'/60'/0'/0/0: {}", burner.address);
     }
+    burner.status("READY", screen::GREEN);
     use transport::Handler;
     ipc::serve(|ty, message| burner.request(ty, message))
 }

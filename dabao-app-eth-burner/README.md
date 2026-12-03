@@ -50,8 +50,8 @@ It runs on a real board. A transaction signed by it is confirmed on the Sepolia 
 [`0xdd4a2bfe…e7835b84`](https://sepolia.etherscan.io/tx/0xdd4a2bfe3d43b7757218c0c065b9a6da3c3ac6c1536d0fe2f421af15e7835b84)
 (signed with 0.1.0, before the touch was required).
 
-What it does not do yet: show what is being signed. The touch says "sign", not "sign this". A display is
-the next step.
+Without a display it does not show what is being signed: the touch says "sign", not "sign this". The
+`screen` branch adds a display (0.7.0, see "With a screen").
 
 The pictures in `docs/` are illustrations, not photographs of the board or of its silicon.
 
@@ -93,6 +93,49 @@ Two development commands (see `protocol.cddl`) help on a board without a serial 
 `probe-confirm` returns the lowest and highest sensor reading of the next half second, to find the pad
 and tune the level, and `reboot` restarts the chip, which lands in the bootloader's mass storage mode so
 new firmware can be copied without pressing a button.
+
+## With a screen
+
+Version 0.7.0, built with the `screen` feature, puts every signing request on a small display before the
+touch pad is watched. For a transaction it shows the amount, the full recipient address (three lines of
+14 characters), the network and the highest fee; for a message, its text; for typed data, the EIP-712
+digest. Then `Touch pad to approve`. Afterwards it shows `SIGNED` or `NOT APPROVED`, and between requests
+`READY` with the device's own address.
+
+The display is a Waveshare Pico-LCD-1.3 (ST7789VW, 240x240), driven by one BIO core running a small
+write-only SPI program (`src/screen.rs`); the touch pad uses another BIO core at the same time. Eight
+wires, display pin to dabao pin:
+
+| Display | Dabao | | Display | Dabao |
+|---|---|---|---|---|
+| VSYS | VSYS | | CS | PC1 |
+| GND | GND | | CLK | PC0 |
+| BL | 3V3 | | DIN | PB14 |
+| DC | PC2 | | RST | PB13 |
+
+The approver draws the screen itself, so what is shown comes from the same decoded request that is signed,
+in the process that holds the seed. A request that does not fit the ten lines is refused, not shown in
+part (a long message is the exception: it is cut, and the screen says so).
+
+Limits:
+
+* The display cannot answer, so the firmware does not notice a display that is unplugged or miswired. The
+  screen is something to read before touching, not a lock.
+* Calldata is not decoded: a contract call shows its length and its first four bytes.
+* PB13 and PB14 are also the console UART, which this build gives up once the screen starts.
+* Size: a dabao has 0xDA000 bytes (893 KB) for apps and nothing checks an image against that. The two
+  programs with the screen came to 918 KB at `opt-level = "s"` and the approver never started; at
+  `opt-level = "z"` they are 881 KB. Check the size of `apps.img` after adding anything.
+
+To build it, add the feature in step 4 and keep step 5 as it is:
+
+```sh
+cargo build --release --target riscv32imac-unknown-xous-elf --features board-dabao,bao1x,screen
+```
+
+Tested on the board on 2026-12-03: version 0.7.0, the same address as 0.5.0, keystore sealed, and a
+Sepolia transaction from the browser page shown on the display, approved by touch and signed. Not yet
+tested on the board: a request left to time out, messages, typed data and contract calls.
 
 ## Two processes
 

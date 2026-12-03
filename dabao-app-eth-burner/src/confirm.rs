@@ -24,6 +24,8 @@ pub enum Decision {
 pub trait Confirm {
     /// Human-readable name of what to do, for the log and error messages.
     fn how(&self) -> &'static str;
+    /// The same, as the last line of the screen (at most 20 characters).
+    fn prompt(&self) -> &'static str;
     fn timeout(&self) -> Duration;
     fn confirm(&mut self) -> Decision;
     /// Development aid: what the sensor reads over the next half second, as
@@ -64,6 +66,8 @@ impl Touch {
 #[cfg(target_os = "xous")]
 impl Confirm for Touch {
     fn how(&self) -> &'static str { "touch pad PB1" }
+
+    fn prompt(&self) -> &'static str { "Touch pad to approve" }
 
     fn timeout(&self) -> Duration { DEFAULT_TIMEOUT }
 
@@ -148,6 +152,8 @@ impl HostFile {
 #[cfg(not(target_os = "xous"))]
 impl Confirm for HostFile {
     fn how(&self) -> &'static str { "create the approval file" }
+
+    fn prompt(&self) -> &'static str { "Approve with file" }
 
     fn timeout(&self) -> Duration { self.timeout }
 
