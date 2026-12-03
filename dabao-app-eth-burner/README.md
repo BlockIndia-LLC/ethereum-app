@@ -54,7 +54,7 @@ Without a display it does not show what is being signed: the touch says "sign", 
 `screen` branch adds a display (0.7.0, see "With a screen").
 
 The numbered pictures in `docs/` are illustrations, not photographs of the board or of its silicon. The
-two `screen-` pictures are photographs.
+three `screen-` pictures are photographs.
 
 ## How it works
 
@@ -103,12 +103,14 @@ touch pad is watched. For a transaction it shows the amount, the full recipient 
 digest. Then `Touch pad to approve`. Afterwards it shows `SIGNED` or `NOT APPROVED`, and between requests
 `READY` with the device's own address.
 
+![The whole test setup: a dabao on a breadboard, eight jumper wires, and the display in a printed holder showing SIGNED](docs/screen-setup.jpg)
+
 | Before the touch | After it |
 |---|---|
 | ![The display shows SIGN TRANSACTION, Send 0.0001 ETH, the recipient address over three lines, Sepolia testnet, the maximum fee and Touch pad to approve](docs/screen-request.jpg) | ![The display shows SIGNED and the device's own address](docs/screen-signed.jpg) |
 
-These two are photographs of the test board (a frame of a video and a photo), taken on 2026-12-03 during
-a real Sepolia transaction. The white shell around the display is a printed holder.
+These three are photographs of the test board (two photos and a frame of a video), taken on 2026-12-03
+during a real Sepolia transaction. The white shell around the display is a printed holder.
 
 The display is a Waveshare Pico-LCD-1.3 (ST7789VW, 240x240), driven by one BIO core running a small
 write-only SPI program (`src/screen.rs`); the touch pad uses another BIO core at the same time. Eight
