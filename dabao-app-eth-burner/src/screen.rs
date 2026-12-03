@@ -24,7 +24,7 @@ pub const CYAN: u16 = 0x07ff;
 pub const GREEN: u16 = 0x07e0;
 pub const ORANGE: u16 = 0xfd20;
 pub const RED: u16 = 0xf800;
-pub const GREY: u16 = 0x8410;
+pub const GREY: u16 = 0xc618; // light: the darker 0x8410 was hard to read on the panel
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
