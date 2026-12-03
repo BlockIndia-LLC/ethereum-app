@@ -295,3 +295,6 @@ button.ghost:hover { color: var(--text); }
 .shots img { display: block; width: 100%; height: 220px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: var(--inset); }
 @media (max-width: 760px) { .shots img { height: auto; } }
 .shots figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+
+.bar .by a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.bar .by a:hover { color: #ffffff; }
