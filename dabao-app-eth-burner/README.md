@@ -261,7 +261,7 @@ source (see the previous paragraph); the browser page can check downloaded files
 (WebHID and Web Serial), in Chrome or Edge on a computer. Nothing is installed. It is published as
 **Dabao Workbench**, a community project by BlocksIndia, not affiliated with Baochip or CrossBar.
 
-**Try it: <https://blockindia-llc.github.io/ethereum-app/>**. The bootloader check works on any Dabao as
+**Try it: <https://dabao.blocksindia.com/>**. The bootloader check works on any Dabao as
 it comes; the signing parts need a board running this signer. That copy is published from this folder by `.github/workflows/pages.yml` on every push that changes it; the
 files are copied as they are, nothing is built.
 

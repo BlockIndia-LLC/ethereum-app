@@ -3,7 +3,7 @@
 A two-part, snap-together case for the bare Baochip-1x "Dabao" board (no pin headers), about
 25 x 45 x 9 mm. Designed for a Bambu Lab A1 mini in PLA; any printer with a 0.4 mm nozzle should do.
 A community design by BlocksIndia, shown on the Case tab of
-[Dabao Workbench](https://blockindia-llc.github.io/ethereum-app/#case).
+[Dabao Workbench](https://dabao.blocksindia.com/#case).
 
 ![Picture of the design](render.png)
 
