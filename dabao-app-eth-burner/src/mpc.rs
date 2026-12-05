@@ -19,6 +19,10 @@
 //!   only completes it (`sign-2`) for the message it was touched for;
 //! * a nonce is used once: `sign-2` consumes it, whether it succeeds or not.
 //!
+//! A signature is for the shared key itself, or, if the request says so, for
+//! the key's Taproot output key (BIP-341, key path only, as BIP-86 derives
+//! it): that is the key behind an ordinary `bc1p...` Bitcoin address.
+//!
 //! What is not covered: the board still can't show the message it is asked to
 //! sign (the build with a display does that), a host that withholds messages
 //! can stop a signature, though it can't forge one, and a lost share can't be
@@ -28,7 +32,7 @@ use std::collections::BTreeMap;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use frost::keys::dkg;
-use frost::keys::{KeyPackage, PublicKeyPackage};
+use frost::keys::{KeyPackage, PublicKeyPackage, Tweak};
 use frost::Identifier;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
 use rand_core::OsRng;
@@ -392,7 +396,12 @@ impl Mpc {
                     return Err(invalid("that is not the message this board was touched for"));
                 }
                 let (key, _) = stored(slots)?;
-                let share = frost::round2::sign(&package, &nonces, &key).map_err(bad("sign step 2"))?;
+                let share = if req.taproot {
+                    frost::round2::sign_with_tweak(&package, &nonces, &key, None)
+                } else {
+                    frost::round2::sign(&package, &nonces, &key)
+                }
+                .map_err(bad("sign step 2"))?;
                 log::info!("signed with this board's share");
                 Ok(protocol::bytes_response(&share.serialize()))
             }
@@ -423,6 +432,8 @@ impl Mpc {
                     shares.insert(ident(id)?, s);
                 }
                 let (_, group) = stored(slots)?;
+                // the key the signature is for: the shared key, or its Taproot output key
+                let group = if req.taproot { group.tweak::<&[u8]>(None) } else { group };
                 let signature = frost::aggregate(&package, &shares, &group).map_err(bad("combining the shares"))?;
                 group
                     .verifying_key()
@@ -488,15 +499,17 @@ mod tests {
         mpc: Mpc,
         slots: Mem,
         finger: Finger,
+        /// Ask for Taproot signatures.
+        taproot: bool,
     }
 
     impl Board {
         fn new() -> Self {
-            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0 } }
+            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0 }, taproot: false }
         }
 
         fn ask(&mut self, command: u64, id: Option<u64>, total: Option<u64>, data: &[u8], parts: &[Vec<u8>]) -> Reply {
-            let req = MpcRequest { command, id, total, data: data.to_vec(), parts: parts.to_vec() };
+            let req = MpcRequest { command, id, total, taproot: self.taproot, data: data.to_vec(), parts: parts.to_vec() };
             let reply = self.mpc.request(&req, &mut self.slots, &mut self.finger);
             let Value::Map(map) = ciborium::from_reader(&reply[..]).unwrap() else { panic!() };
             let field = |k: u64| map.iter().find(|(key, _)| key == &Value::Integer(k.into())).map(|(_, v)| v.clone());
@@ -617,6 +630,45 @@ mod tests {
             let signature = sign(&mut boards, a, b, b"any two will do");
             assert!(valid(&group, b"any two will do", &signature), "boards {a} and {b}");
         }
+    }
+
+    /// The Taproot output key of `group`, worked out here from BIP-341 and not by the library:
+    /// Q = P + H_TapTweak(x(P))·G, with P taken with even y.
+    fn output_key(group: &[u8]) -> Vec<u8> {
+        use k256::elliptic_curve::ops::Reduce;
+        let mut even = group.to_vec();
+        even[0] = 2;
+        let p = k256::PublicKey::from_sec1_bytes(&even).unwrap().to_projective();
+        let tag = Sha256::digest(b"TapTweak");
+        let t = Sha256::new().chain_update(tag).chain_update(tag).chain_update(&even[1..]).finalize();
+        let q = p + k256::ProjectivePoint::GENERATOR * <k256::Scalar as Reduce<k256::U256>>::reduce_bytes(&t);
+        q.to_affine().to_encoded_point(true).as_bytes().to_vec()
+    }
+
+    #[test]
+    fn a_taproot_signature_is_for_the_output_key() {
+        let (mut boards, group) = group(3);
+        let plain = sign(&mut boards, 0, 1, b"sighash");
+        for b in boards.iter_mut() {
+            b.taproot = true;
+        }
+        let q = output_key(&group);
+        assert_ne!(q[1..], group[1..]);
+        for (a, b) in [(0, 2), (1, 2)] {
+            let signature = sign(&mut boards, a, b, b"sighash");
+            assert!(valid(&q, b"sighash", &signature), "boards {a} and {b}");
+            assert!(!valid(&group, b"sighash", &signature), "not a signature of the key itself");
+        }
+        assert!(!valid(&q, b"sighash", &plain));
+        // the two kinds don't mix: one board signs plain, the other for the output key
+        boards[0].taproot = false;
+        let ca = tag(0, &boards[0].ok(S1, b"m", &[]).bytes);
+        let cb = tag(1, &boards[1].ok(S1, b"m", &[]).bytes);
+        let package = boards[0].ok(PACKAGE, b"m", &[ca, cb]).bytes;
+        let sa = tag(0, &boards[0].ok(S2, &package, &[]).bytes);
+        let sb = tag(1, &boards[1].ok(S2, &package, &[]).bytes);
+        assert_ne!(boards[1].ask(COMBINE, None, None, &package, &[sa.clone(), sb.clone()]).status, 0);
+        assert_ne!(boards[0].ask(COMBINE, None, None, &package, &[sa, sb]).status, 0);
     }
 
     #[test]

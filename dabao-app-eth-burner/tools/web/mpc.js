@@ -6,6 +6,9 @@
 //  * it is a party itself: mpc.wasm is the board's own signing code, built for the browser.
 // Nothing leaves this computer: the page makes no network request except loading its own files.
 
+import { hex, unhex, utf8, bip340Verify } from "./secp.js";
+import { taprootOutputKey, p2trAddress, p2trScript, noteScript, serialize, txid, vsize, taprootSighash } from "./btc.js";
+
 // ---------------------------------------------------------------- constants
 const VID = 0x1d50, PID = 0x6197, USAGE_PAGE = 0xff00, TYPE_CUSTOM = 0x02;
 const CMD = { VERSION: 2, STATUS: 16, K1: 17, K2: 18, K3: 19, S1: 20, S2: 21, PACKAGE: 22, COMBINE: 23 };
@@ -13,9 +16,6 @@ const ERRORS = { 1: "not approved", 2: "invalid request", 3: "unsupported", 4: "
 const TOUCH_MS = 21000;                         // the board waits 15 s for a touch
 const SHARE_KEY = "dabao-mpc-share-v2";         // where this browser keeps its share
 
-const hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
-const unhex = h => Uint8Array.from(h.match(/../g) ?? [], x => parseInt(x, 16));
-const utf8 = s => new TextEncoder().encode(s);
 // "party number, then bytes": how parts are labelled in requests and replies
 const tag = (id, body) => Uint8Array.from([id, ...body]);
 
@@ -52,12 +52,14 @@ export function cborDecode(b, i = 0) {
   throw new Error("unsupported CBOR");
 }
 
-// The custom-CBOR request {1: command, 2: party number or bytes, 3: [bytes], 4: number of parties}.
-function request(command, { id, data, parts, total } = {}) {
+// The custom-CBOR request {1: command, 2: party number or bytes, 3: [bytes], 4: number of parties,
+// 5: 1 to sign for the key's Taproot output key}.
+function request(command, { id, data, parts, total, taproot } = {}) {
   const m = new Map([[1, command]]);
   if (id !== undefined) m.set(2, id); else if (data) m.set(2, data);
   if (parts) m.set(3, parts);
   if (total) m.set(4, total);
+  if (taproot) m.set(5, 1);
   return Uint8Array.from(cborEncode(m));
 }
 
@@ -211,8 +213,9 @@ export async function keygen(list, turn = () => {}) {
   return { key: keys[0], check: checks[0] };
 }
 
-// One signature by two parties that hold shares of the same key.
-export async function sign(a, b, message, turn = () => {}) {
+// One signature by two parties that hold shares of the same key: for the key itself, or with
+// `taproot` for its Taproot output key (what a Bitcoin address of this key checks against).
+export async function sign(a, b, message, turn = () => {}, taproot = false) {
   const pair = [a, b], commitments = [], shares = [];
   for (const p of pair) {
     await turn(p, "approve signing");
@@ -220,41 +223,8 @@ export async function sign(a, b, message, turn = () => {}) {
   }
   await turn(null);
   const pkg = (await a.ask(request(CMD.PACKAGE, { data: message, parts: commitments }))).get(8);
-  for (const p of pair) shares.push(tag(p.share, (await p.ask(request(CMD.S2, { data: pkg }))).get(8)));
-  return (await b.ask(request(CMD.COMBINE, { data: pkg, parts: shares }))).get(8);
-}
-
-// ---------------------------------------------------------------- an independent check of the signature
-// BIP-340 verification in plain big-number arithmetic: no code shared with the boards or with mpc.wasm.
-const P = 2n ** 256n - 2n ** 32n - 977n;
-const N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141n;
-const G = [0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798n, 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8n];
-const mod = (a, m) => ((a % m) + m) % m;
-function pow(b, e, m) { let r = 1n; b = mod(b, m); while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; } return r; }
-const big = b => BigInt("0x" + (hex(b) || "0"));
-function add(a, b) {
-  if (!a) return b; if (!b) return a;
-  let l;
-  if (a[0] === b[0]) { if (a[1] !== b[1]) return null; l = mod(3n * a[0] * a[0] * pow(2n * a[1], P - 2n, P), P); }
-  else l = mod((b[1] - a[1]) * pow(b[0] - a[0], P - 2n, P), P);
-  const x = mod(l * l - a[0] - b[0], P);
-  return [x, mod(l * (a[0] - x) - a[1], P)];
-}
-function mul(p, k) { let r = null; for (; k > 0n; k >>= 1n) { if (k & 1n) r = add(r, p); p = add(p, p); } return r; }
-
-export async function bip340Verify(xonly, message, signature) {
-  if (xonly.length !== 32 || signature.length !== 64) return false;
-  const x = big(xonly), r = big(signature.subarray(0, 32)), s = big(signature.subarray(32));
-  if (x >= P || r >= P || s >= N) return false;
-  const c = mod(pow(x, 3n, P) + 7n, P);
-  let y = pow(c, (P + 1n) / 4n, P);
-  if (mod(y * y, P) !== c) return false;
-  if (y & 1n) y = P - y;
-  const sha = async b => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
-  const t = await sha(utf8("BIP0340/challenge"));
-  const e = mod(big(await sha(Uint8Array.from([...t, ...t, ...signature.subarray(0, 32), ...xonly, ...message]))), N);
-  const R = add(mul(G, s), mul([x, y], N - e));
-  return !!R && !(R[1] & 1n) && R[0] === r;
+  for (const p of pair) shares.push(tag(p.share, (await p.ask(request(CMD.S2, { data: pkg, taproot }))).get(8)));
+  return (await b.ask(request(CMD.COMBINE, { data: pkg, parts: shares, taproot }))).get(8);
 }
 
 // ---------------------------------------------------------------- the three-party demo (no boards)
@@ -274,6 +244,11 @@ export async function demo(say = () => {}) {
     results.push(ok && !changed);
     say(`${parties[i].name} + ${parties[j].name}: signature ${hex(signature).slice(0, 24)}… ${ok ? "valid" : "NOT VALID"}; for a changed message: ${changed ? "ACCEPTED (wrong)" : "rejected"}.`);
   }
+  const q = await taprootOutputKey(unhex(key).subarray(1));
+  const forAddress = await sign(parties[0], parties[2], message, yes, true);
+  const taprootOk = await bip340Verify(q, message, forAddress) && !(await bip340Verify(unhex(key).subarray(1), message, forAddress));
+  results.push(taprootOk);
+  say(`Bitcoin address of this key: ${p2trAddress(q)}. A signature for it: ${taprootOk ? "valid" : "NOT VALID"}.`);
   // one party alone, and a party that was not asked
   let alone = "refused";
   try {
@@ -373,6 +348,7 @@ function render() {
   $("b-add").disabled = busy || !navigator.hid;
   $("b-refresh").disabled = busy;
   $("b-demo").disabled = busy;
+  renderBitcoin().catch(e => log(`bitcoin: ${e.message}`));
   if (!busy) setState(boards.length ? "ready" : "none", boards.length ? `${boards.length} board${boards.length > 1 ? "s" : ""} + this browser` : "This browser only");
 }
 
@@ -450,6 +426,79 @@ async function signMessage() {
   } catch (e) { out("sign-out", `Not signed: ${e.message}`, "bad"); throw e; }
 }
 
+// ---------------------------------------------------------------- Bitcoin test network
+const API = () => `https://mempool.space/${$("net").value}`;
+const DUST = 546n;
+let btc = null;                                 // { xonly, q, address } of the key the holders agree on
+
+async function renderBitcoin() {
+  const holders = everyone().filter(p => p.share);
+  const agreed = holders.length > 1 && holders.every(p => hex(p.key) === hex(holders[0].key) && p.check === holders[0].check);
+  const xonly = agreed ? holders[0].key.subarray(1) : null;
+  if (!xonly) btc = null;
+  else if (!btc || hex(btc.xonly) !== hex(xonly)) {
+    const q = await taprootOutputKey(xonly);
+    btc = { xonly, q, address: p2trAddress(q) };
+    $("btc-coins").textContent = "not checked yet";
+  }
+  $("btc-addr").textContent = btc ? btc.address : "create a key first";
+  const faucet = { signet: "https://signetfaucet.com/", testnet4: "https://testnet.help/en/btcfaucet/testnet" }[$("net").value];
+  $("btc-faucet").href = faucet;
+  $("btc-faucet").textContent = new URL(faucet).hostname;
+  $("b-btc-check").disabled = busy || !btc;
+  $("b-btc-send").disabled = busy || !btc;
+}
+
+async function coins() {
+  const r = await fetch(`${API()}/api/address/${btc.address}/utxo`);
+  if (!r.ok) throw new Error(`mempool.space answered ${r.status}`);
+  const list = (await r.json()).map(u => ({ txid: u.txid, vout: u.vout, value: BigInt(u.value), confirmed: !!u.status?.confirmed }));
+  const total = list.reduce((a, u) => a + u.value, 0n);
+  $("btc-coins").textContent = list.length ? `${total} satoshi in ${list.length} coin${list.length > 1 ? "s" : ""}` : "none yet";
+  return list;
+}
+
+async function sendBitcoin() {
+  const names = [...$("signers").querySelectorAll("input:checked")].map(i => i.value);
+  const pair = everyone().filter(p => names.includes(p.name));
+  if (pair.length !== 2) { out("btc-out", "Pick exactly two parties in step 3.", "bad"); return; }
+  out("btc-out", "Looking for coins…");
+  try {
+    const list = await coins();
+    if (!list.length) throw new Error("this address has no coins yet: get some from the faucet, wait a few seconds and try again");
+    const coin = list.reduce((a, u) => (u.value > a.value ? u : a));
+    const fees = await (await fetch(`${API()}/api/v1/fees/recommended`)).json();
+    const rate = BigInt(Math.max(2, Math.ceil(Number(fees.fastestFee) || 1) + 1));     // satoshi per virtual byte
+    const script = p2trScript(btc.q);
+    const tx = {
+      version: 2, locktime: 0,
+      inputs: [{ txid: coin.txid, vout: coin.vout, sequence: 0xfffffffd, witness: [new Uint8Array(64)] }],
+      outputs: [{ value: 0n, script: noteScript(utf8($("btc-note").value)) }, { value: 0n, script }],
+    };
+    const fee = BigInt(vsize(tx)) * rate;
+    if (coin.value < fee + DUST) throw new Error(`the largest coin (${coin.value} satoshi) is too small to pay the fee (${fee})`);
+    tx.outputs[1].value = coin.value - fee;
+    const sighash = await taprootSighash(tx, 0, [{ value: coin.value, script }]);
+    out("btc-out", `Spending ${coin.value} satoshi, fee ${fee}. The parties now sign the hash ${hex(sighash)}…`);
+    const signature = await sign(pair[0], pair[1], sighash, turn, true);
+    if (!(await bip340Verify(btc.q, sighash, signature))) {
+      throw new Error("the signature is not one for this address. Boards need firmware 0.10.0 for Bitcoin; nothing was sent");
+    }
+    tx.inputs[0].witness = [signature];
+    const id = await txid(tx);
+    const sent = await fetch(`${API()}/api/tx`, { method: "POST", body: hex(serialize(tx)) });
+    const reply = (await sent.text()).trim();
+    if (!sent.ok) throw new Error(`the network refused the transaction: ${reply}`);
+    if (reply !== id) throw new Error(`the network reports another transaction id (${reply}) than this page computed (${id})`);
+    const box = $("btc-out");
+    box.textContent = "";
+    const link = el("a", "", `${API()}/tx/${id}`);
+    link.href = `${API()}/tx/${id}`; link.target = "_blank"; link.rel = "noopener";
+    box.append(el("span", "good", `Accepted by the Bitcoin ${$("net").value} network.\nSigned by ${pair[0].name} and ${pair[1].name}.\nTransaction: `), link);
+    log(`bitcoin ${$("net").value} transaction ${id}`);
+  } catch (e) { out("btc-out", `Not sent: ${e.message}`, "bad"); throw e; }
+}
+
 async function runDemo() {
   const lines = [];
   const say = line => { lines.push(line); out("demo-out", lines.join("\n")); };
@@ -471,6 +520,9 @@ async function start() {
   $("b-keygen").onclick = guard(createKey);
   $("b-sign").onclick = guard(signMessage);
   $("b-demo").onclick = guard(runDemo);
+  $("b-btc-check").onclick = guard(async () => { try { await coins(); out("btc-out", ""); } catch (e) { out("btc-out", `Could not check: ${e.message}`, "bad"); throw e; } });
+  $("b-btc-send").onclick = guard(sendBitcoin);
+  $("net").onchange = () => { $("btc-coins").textContent = "not checked yet"; render(); };
   await refresh();
 }
 

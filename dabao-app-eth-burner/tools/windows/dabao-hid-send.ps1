@@ -1,7 +1,8 @@
 # Sends one raw request envelope to the Dabao Ethereum signer over USB HID and prints the reply as hex.
 # Usage: pwsh -File tools\dabao-hid-send.ps1 -Hex <type byte + CBOR message, as hex>
 # Uses only Windows' built-in HID support; nothing to install.
-param([Parameter(Mandatory = $true)][string]$Hex, [int]$TimeoutMs = 20000)
+# -Match picks the board whose Windows device id contains that text, when several are plugged in.
+param([Parameter(Mandatory = $true)][string]$Hex, [int]$TimeoutMs = 20000, [string]$Match = '')
 
 Add-Type -TypeDefinition @"
 using System;
@@ -19,7 +20,7 @@ public static class DabaoHid {
 }
 "@
 
-$dev = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'HID\VID_1D50&PID_6197*' } | Select-Object -First 1
+$dev = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'HID\VID_1D50&PID_6197*' -and $_.InstanceId.Contains($Match) } | Select-Object -First 1
 if (-not $dev) { Write-Output "ERROR Dabao HID device not found (is the board plugged in and in signer mode?)"; exit 1 }
 $path = '\\?\' + ($dev.InstanceId -replace '\\', '#') + '#{4d1e55b2-f16f-11cf-88cb-001111000030}'
 

@@ -13,4 +13,8 @@
 .prompt { position: sticky; top: 58px; z-index: 4; margin: 0 0 16px; padding: 14px 18px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; text-align: center; }
 .good { color: var(--ok); font-weight: 600; }
 .log { font-family: var(--mono); font-size: 13px; max-height: 320px; overflow: auto; }
-#msg { margin-top: 4px; }
+#msg, #btc-note { margin-top: 4px; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0 0 12px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--inset); color: var(--text); }

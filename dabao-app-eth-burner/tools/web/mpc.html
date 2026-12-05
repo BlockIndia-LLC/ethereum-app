@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dabao shared key: a wallet with no seed phrase</title>
 <meta name="description" content="Split one signing key between Dabao boards and this browser. Any two sign together; the whole key never exists anywhere.">
@@ -37,7 +37,7 @@
     <button id="b-add">Add a Dabao board</button>
     <button id="b-refresh" class="quiet">Read again</button>
     <p id="agree" class="note"></p>
-    <p class="note">A board needs the shared-key firmware (0.9.0). Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
+    <p class="note">A board needs the shared-key firmware (0.9.0 or later). Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
   </section>
 
   <section>
@@ -56,6 +56,26 @@
     <input type="text" id="msg" value="Hello from a key that was never in one place" maxlength="200">
     <button id="b-sign">Sign</button>
     <div id="sign-out" class="out"></div>
+  </section>
+
+  <section>
+    <h2>4. Prove it on Bitcoin's test network</h2>
+    <p>The shared key has an ordinary Bitcoin Taproot address. Send it some free test coins, then spend them with two shares: the Bitcoin network itself checks the signature, and anyone can look the transaction up.</p>
+    <dl class="kv">
+      <dt>Network</dt>
+      <dd><select id="net"><option value="signet">Signet</option><option value="testnet4">Testnet4</option></select></dd>
+      <dt>Address</dt>
+      <dd><code id="btc-addr">create a key first</code></dd>
+      <dt>Coins</dt>
+      <dd id="btc-coins">not checked yet</dd>
+    </dl>
+    <p class="note">Test coins are free and worth nothing. Get some from a faucet (a site that gives them away: <a id="btc-faucet" href="https://signetfaucet.com/" target="_blank" rel="noopener">signetfaucet.com</a>) by pasting the address there, then check here. Faucets come and go; any faucet for the chosen network that accepts a <code>tb1p</code> address will do. This is test money only: do not send real bitcoin to this address.</p>
+    <label class="note" for="btc-note">A note to write into the transaction, for everyone to read</label>
+    <input type="text" id="btc-note" value="Signed by 2 of 3 Dabao shares" maxlength="60">
+    <button id="b-btc-check" class="quiet">Check for coins</button>
+    <button id="b-btc-send">Sign and send a test transaction</button>
+    <div id="btc-out" class="out"></div>
+    <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space; it learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
   </section>
 
   <section>
