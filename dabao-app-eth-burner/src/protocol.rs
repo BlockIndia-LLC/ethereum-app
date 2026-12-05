@@ -26,6 +26,10 @@ const KEY_BYTES: u64 = 8;
 /// a list of further byte strings (key 3).
 const KEY_DATA: u64 = 2;
 const KEY_PARTS: u64 = 3;
+/// In a key generation request: how many parties the key is split between.
+const KEY_TOTAL: u64 = 4;
+/// In a reply: a list of byte strings, one per other party.
+const KEY_PARTS_OUT: u64 = 9;
 
 const CMD_GET_ADDRESS: u64 = 1;
 const CMD_GET_VERSION: u64 = 2;
@@ -76,6 +80,8 @@ pub struct MpcRequest {
     pub command: u64,
     /// The party number, for the first key generation step.
     pub id: Option<u64>,
+    /// How many parties the key is split between, for the first key generation step.
+    pub total: Option<u64>,
     pub data: Vec<u8>,
     pub parts: Vec<Vec<u8>>,
 }
@@ -99,7 +105,11 @@ fn decode_mpc(command: u64, map: &[(Value, Value)]) -> Result<MpcRequest, ErrorC
             .collect::<Result<_, _>>()?,
         Some(_) => return Err(ErrorCode::InvalidRequest),
     };
-    Ok(MpcRequest { command, id, data, parts })
+    let total = match get(map, KEY_TOTAL) {
+        None => None,
+        Some(v) => Some(as_u64(v).ok_or(ErrorCode::InvalidRequest)?),
+    };
+    Ok(MpcRequest { command, id, total, data, parts })
 }
 
 /// `length || type || message`.
@@ -195,6 +205,12 @@ pub fn message_response(message: &str) -> Vec<u8> {
 /// A successful reply that carries bytes (two-party signing).
 pub fn bytes_response(data: &[u8]) -> Vec<u8> {
     encode(vec![(int(KEY_STATUS), int(0)), (int(KEY_BYTES), Value::Bytes(data.to_vec()))])
+}
+
+/// A successful reply that carries a list of byte strings (key generation).
+pub fn parts_response(parts: &[Vec<u8>]) -> Vec<u8> {
+    let items = parts.iter().map(|p| Value::Bytes(p.clone())).collect();
+    encode(vec![(int(KEY_STATUS), int(0)), (int(KEY_PARTS_OUT), Value::Array(items))])
 }
 
 /// A successful reply with a line of text and bytes (two-party signing status).
@@ -319,12 +335,12 @@ mod tests {
         }
         assert_eq!(decode_request(&request(vec![(int(1), int(2))])), Ok(Request::GetVersion));
         assert_eq!(decode_request(&request(vec![(int(1), int(9))])), Err(ErrorCode::Unsupported));
-        let r = request(vec![(int(1), int(17)), (int(2), int(2))]);
-        let want = MpcRequest { command: 17, id: Some(2), data: vec![], parts: vec![] };
+        let r = request(vec![(int(1), int(17)), (int(2), int(2)), (int(4), int(3))]);
+        let want = MpcRequest { command: 17, id: Some(2), total: Some(3), data: vec![], parts: vec![] };
         assert_eq!(decode_request(&r), Ok(Request::Mpc(want)));
         let parts = Value::Array(vec![Value::Bytes(vec![1]), Value::Bytes(vec![2, 3])]);
         let r = request(vec![(int(1), int(23)), (int(2), Value::Bytes(vec![9])), (int(3), parts)]);
-        let want = MpcRequest { command: 23, id: None, data: vec![9], parts: vec![vec![1], vec![2, 3]] };
+        let want = MpcRequest { command: 23, id: None, total: None, data: vec![9], parts: vec![vec![1], vec![2, 3]] };
         assert_eq!(decode_request(&r), Ok(Request::Mpc(want)));
         let r = request(vec![(int(1), int(20)), (int(2), Value::Bytes(vec![0; MAX_MPC_DATA + 1]))]);
         assert_eq!(decode_request(&r), Err(ErrorCode::InvalidRequest));

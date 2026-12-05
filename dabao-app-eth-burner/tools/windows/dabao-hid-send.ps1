@@ -1,6 +1,5 @@
 # Sends one raw request envelope to the Dabao Ethereum signer over USB HID and prints the reply as hex.
-# Usage: pwsh -File dabao-hid-send.ps1 -Hex <type byte + CBOR message, as hex>
-# Examples: -Hex 02a10102 (get-version), -Hex 02a10103 (probe-confirm), -Hex 02a10104 (reboot)
+# Usage: pwsh -File tools\dabao-hid-send.ps1 -Hex <type byte + CBOR message, as hex>
 # Uses only Windows' built-in HID support; nothing to install.
 param([Parameter(Mandatory = $true)][string]$Hex, [int]$TimeoutMs = 20000)
 
@@ -48,7 +47,7 @@ try {
         $task = $fs.ReadAsync($rep, 0, 65)
         if (-not $task.Wait($TimeoutMs)) { Write-Output "ERROR timeout waiting for the board to reply"; exit 2 }
         $buf.AddRange([byte[]]$rep[1..64])
-        if ($need -lt 0 -and $buf.Count -ge 4) { $need = ($buf[0] -shl 24) -bor ($buf[1] -shl 16) -bor ($buf[2] -shl 8) -bor $buf[3] }
+        if ($need -lt 0 -and $buf.Count -ge 4) { $need = ([int]$buf[0] -shl 24) -bor ([int]$buf[1] -shl 16) -bor ([int]$buf[2] -shl 8) -bor [int]$buf[3] }
     }
     $reply = [byte[]]$buf.GetRange(4, $need).ToArray()
     Write-Output "ELAPSED_MS $($sw.ElapsedMilliseconds)"

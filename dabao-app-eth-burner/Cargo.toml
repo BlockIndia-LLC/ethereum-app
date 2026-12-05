@@ -1,6 +1,6 @@
 [package]
 name = "dabao-eth-burner"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Ethereum burner signer for a bare dabao (Xous, no screen, USB HID)"
@@ -16,6 +16,12 @@ path = "src/lib.rs"
 [[bin]]
 name = "eth-burner"
 path = "src/main.rs"
+
+# a party in software, for tests on a computer: holds a share in a file and
+# approves by itself. Not for a real key.
+[[bin]]
+name = "mpc-party"
+path = "src/party.rs"
 
 # the approver: seed, touch pad and signing
 [[bin]]
@@ -42,6 +48,10 @@ getrandom = "0.2"
 # two-party signing (FROST, secp256k1, BIP-340 Schnorr)
 frost = { package = "frost-secp256k1-tr", version = "2.2" }
 rand_core = { version = "0.6", features = ["getrandom"] }
+# key generation between three parties: the one secret message is encrypted
+# to its recipient (ECDH on secp256k1, ChaCha20-Poly1305)
+k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 
 # device builds only: USB HID transport and keystore app slots (only the IPC
 # types: the keystore crate is a server)

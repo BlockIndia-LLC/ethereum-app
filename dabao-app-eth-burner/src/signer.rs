@@ -26,7 +26,7 @@ use crate::{ipc, mpc, transport, VERSION};
 /// * slot 0: the entropy (that of a 24-word BIP-39 phrase);
 /// * slot 1: `MAGIC` and the first 24 bytes of SHA-256(entropy), written last,
 ///   so a seed is only used once it is completely stored.
-pub(crate) mod store {
+pub mod store {
     pub const MAGIC: &[u8; 8] = b"ETHBURN1";
     pub type Slot = [u8; 32];
 
