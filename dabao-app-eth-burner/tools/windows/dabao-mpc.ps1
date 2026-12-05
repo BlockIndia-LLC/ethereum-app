@@ -149,7 +149,7 @@ for ($i = 0; $i -lt $Cloud; $i++) {
     $name = if ($i -eq 0) { 'S' } else { "S$($i + 1)" }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'gh'
-    $psi.Arguments = "codespace ssh -c $Codespace -- /workspaces/mpc-app/dabao-app-eth-burner/target/release/mpc-party /workspaces/mpc-app/party-$name.share"
+    $psi.Arguments = "codespace ssh -c $Codespace -- /workspaces/mpc-app/bin/mpc-party /workspaces/mpc-app/party-$name.share"
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false
     $proc = [System.Diagnostics.Process]::Start($psi)
     $parties += [pscustomobject]@{ Name = $name; Label = "software $name"; Kind = 'cloud'; Where = "codespace file party-$name.share (test only, not protected)"; Stream = $null; Proc = $proc; Share = 0; Of = 0; Key = $null; Check = '' }

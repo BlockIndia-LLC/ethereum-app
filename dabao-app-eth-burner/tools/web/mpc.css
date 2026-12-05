@@ -1,0 +1,16 @@
+/* Additions to style.css for the shared-key page. */
+.parties { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.party { background: var(--inset); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.party h3 { margin: 0 0 6px; font-size: 16px; }
+.party .where { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+.party dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 0; font-size: 14px; }
+.party dt { color: var(--muted); }
+.party dd { margin: 0; overflow-wrap: anywhere; }
+.party.has { border-color: var(--ok); }
+.party button { margin-top: 10px; }
+.signers { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 12px; }
+.signers label { display: inline-flex; align-items: center; gap: 6px; }
+.prompt { position: sticky; top: 58px; z-index: 4; margin: 0 0 16px; padding: 14px 18px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; text-align: center; }
+.good { color: var(--ok); font-weight: 600; }
+.log { font-family: var(--mono); font-size: 13px; max-height: 320px; overflow: auto; }
+#msg { margin-top: 4px; }

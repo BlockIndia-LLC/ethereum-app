@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dabao shared key: a wallet with no seed phrase</title>
+<meta name="description" content="Split one signing key between Dabao boards and this browser. Any two sign together; the whole key never exists anywhere.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="mpc.css">
+</head>
+<body data-state="none">
+
+<header class="bar">
+  <div class="bar-in">
+    <span class="brand">Dabao shared key</span>
+    <span class="by">by <a href="https://blocksindia.com/" target="_blank" rel="noopener">BlocksIndia</a></span>
+    <span class="grow"></span>
+    <span id="st" class="chip st">Starting</span>
+    <a class="chip linkish" href="./">Workbench</a>
+  </div>
+</header>
+
+<main>
+  <div id="prompt" class="prompt" hidden></div>
+
+  <section>
+    <h2>A wallet with no seed phrase</h2>
+    <p>One signing key is split into shares. Each share lives in a different place: a Dabao board, a second board, this browser. <b>Any two shares sign together. One share alone can do nothing.</b></p>
+    <p class="note">The whole key never exists anywhere, not even while it is being created, so there is nothing to write down and nothing a thief can copy from one place. The signature that comes out is an ordinary one (Schnorr, BIP-340, the kind Bitcoin Taproot uses).</p>
+  </section>
+
+  <section>
+    <h2>1. Who holds a share</h2>
+    <div id="parties" class="parties"></div>
+    <button id="b-add">Add a Dabao board</button>
+    <button id="b-refresh" class="quiet">Read again</button>
+    <p id="agree" class="note"></p>
+    <p class="note">A board needs the shared-key firmware (0.9.0). Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
+  </section>
+
+  <section>
+    <h2>2. Create a shared key</h2>
+    <p>Every party listed above gets one share of a new key. Any two of them will be able to sign.</p>
+    <div class="warn">This replaces the share each party holds now. A key that loses two of its shares is gone for good.</div>
+    <button id="b-keygen">Create a new shared key</button>
+    <div id="keygen-out" class="out"></div>
+  </section>
+
+  <section>
+    <h2>3. Sign with two shares</h2>
+    <p>Pick the two parties that sign. A board asks for a touch; this browser signs because you clicked.</p>
+    <div id="signers" class="signers"></div>
+    <label class="note" for="msg">Message</label>
+    <input type="text" id="msg" value="Hello from a key that was never in one place" maxlength="200">
+    <button id="b-sign">Sign</button>
+    <div id="sign-out" class="out"></div>
+  </section>
+
+  <section>
+    <h2>Try it without boards</h2>
+    <p>Three parties that all run in this page make a key and sign, with the same code the boards run. Nothing is stored.</p>
+    <button id="b-demo" class="quiet">Run the three-party demo</button>
+    <div id="demo-out" class="out"></div>
+  </section>
+
+  <section>
+    <h2>What happened</h2>
+    <div id="log" class="out log"></div>
+  </section>
+</main>
+
+<script type="module" src="mpc.js"></script>
+</body>
+</html>
