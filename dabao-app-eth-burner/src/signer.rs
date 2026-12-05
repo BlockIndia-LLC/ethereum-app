@@ -15,15 +15,18 @@ use signer_core::DerivationPath;
 use signer_signing::PublicNode;
 use zeroize::Zeroizing;
 
-use crate::confirm::{self, Confirm, Decision};
+#[cfg(not(feature = "mpc-only"))]
+use crate::confirm::Decision;
+use crate::confirm::{self, Confirm};
 use crate::protocol::{self, ErrorCode, Request, TYPE_CUSTOM, TYPE_ERC4527};
-use crate::{ipc, transport, VERSION};
+use crate::{ipc, mpc, transport, VERSION};
 
-/// The burner's seed storage: two 32-byte slots.
+/// The approver's storage: 32-byte slots. The burner's seed takes two; a share
+/// of a two-party key (`mpc`) takes the slots after them.
 /// * slot 0: the entropy (that of a 24-word BIP-39 phrase);
 /// * slot 1: `MAGIC` and the first 24 bytes of SHA-256(entropy), written last,
 ///   so a seed is only used once it is completely stored.
-mod store {
+pub(crate) mod store {
     pub const MAGIC: &[u8; 8] = b"ETHBURN1";
     pub type Slot = [u8; 32];
 
@@ -116,13 +119,16 @@ mod store {
     impl Slots for HostFile {
         fn read(&mut self, i: usize) -> Option<Slot> {
             match std::fs::read(&self.0) {
-                Ok(d) if d.len() == 64 => d[32 * i..32 * i + 32].try_into().ok(),
+                Ok(d) if d.len() >= 32 * i + 32 => d[32 * i..32 * i + 32].try_into().ok(),
                 _ => Some([0; 32]),
             }
         }
 
         fn write(&mut self, i: usize, data: &Slot) -> bool {
-            let mut d = std::fs::read(&self.0).ok().filter(|d| d.len() == 64).unwrap_or_else(|| vec![0; 64]);
+            let mut d = std::fs::read(&self.0).ok().filter(|d| d.len() >= 64).unwrap_or_else(|| vec![0; 64]);
+            if d.len() < 32 * i + 32 {
+                d.resize(32 * i + 32, 0);
+            }
             d[32 * i..32 * i + 32].copy_from_slice(data);
             if let Some(dir) = self.0.parent() {
                 std::fs::create_dir_all(dir).ok();
@@ -189,6 +195,9 @@ fn load_or_create(slots: &mut impl Slots) -> Zeroizing<[u8; 32]> {
 struct Burner<C: Confirm> {
     seed: Zeroizing<[u8; 64]>,
     confirm: C,
+    slots: Box<dyn store::Slots>,
+    /// Two-party signing: what is kept between two of its requests.
+    mpc: mpc::Mpc,
     /// What this process found about the keystore at boot, for `status`.
     keystore: &'static str,
 }
@@ -231,6 +240,10 @@ impl<C: Confirm> Burner<C> {
                 return Ok(protocol::encode_frame(TYPE_CUSTOM, &protocol::message_response(&seen)));
             }
             Ok(Request::Reboot) => return reboot_soon(),
+            Ok(Request::Mpc(req)) => {
+                let reply = self.mpc.request(&req, self.slots.as_mut(), &mut self.confirm);
+                return Ok(protocol::encode_frame(TYPE_CUSTOM, &reply));
+            }
             Ok(Request::Status) => {
                 return Ok(protocol::encode_frame(TYPE_CUSTOM, &protocol::message_response(self.keystore)));
             }
@@ -243,8 +256,15 @@ impl<C: Confirm> Burner<C> {
         Ok(protocol::encode_frame(TYPE_CUSTOM, &reply))
     }
 
+    /// This build signs with a two-party key only (`mpc`).
+    #[cfg(feature = "mpc-only")]
+    fn sign(&mut self, _message: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+        Err(error(ErrorCode::Unsupported, "this build signs with a two-party key only"))
+    }
+
     /// ERC-4527 `eth-sign-request`: nothing is shown, but it is only signed
     /// once the person holding the device approves it (`confirm`).
+    #[cfg(not(feature = "mpc-only"))]
     fn sign(&mut self, message: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
         let req = signer_decoding::decode_sign_request(message)
             .map_err(|e| error(ErrorCode::InvalidRequest, &e.to_string()))?;
@@ -313,7 +333,7 @@ pub fn run() -> ! {
     let confirm = confirm::Touch::new();
     #[cfg(not(target_os = "xous"))]
     let confirm = confirm::HostFile::new();
-    let mut burner = Burner { seed, confirm, keystore };
+    let mut burner = Burner { seed, confirm, keystore, slots: Box::new(slots), mpc: mpc::Mpc::default() };
     let first = [(44, true), (60, true), (0, true), (0, false), (0, false)];
     let path = DerivationPath {
         components: first.iter().map(|&(index, hardened)| signer_core::ChildNumber { index, hardened }).collect(),

@@ -13,6 +13,7 @@
 //! the README ("Two processes").
 pub mod confirm;
 pub mod ipc;
+pub mod mpc;
 #[allow(dead_code)] // error codes and helpers the burner doesn't use
 pub mod protocol;
 pub mod signer;

@@ -1,6 +1,6 @@
 [package]
 name = "dabao-eth-burner"
-version = "0.5.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Ethereum burner signer for a bare dabao (Xous, no screen, USB HID)"
@@ -39,6 +39,10 @@ sha2 = "0.10"
 zeroize = "1.7"
 getrandom = "0.2"
 
+# two-party signing (FROST, secp256k1, BIP-340 Schnorr)
+frost = { package = "frost-secp256k1-tr", version = "2.2" }
+rand_core = { version = "0.6", features = ["getrandom"] }
+
 # device builds only: USB HID transport and keystore app slots (only the IPC
 # types: the keystore crate is a server)
 usb-bao1x = { path = "../../xous-core/services/usb-bao1x", optional = true }
@@ -66,6 +70,10 @@ board-dabao = [
     "bao1x-hal",
     "xous-api-susres",
 ]
+# Leave out ERC-4527 signing with the board's own key: with the two-party
+# signing code as well, the two programs don't fit the dabao's application
+# area (892,928 bytes).
+mpc-only = []
 # utralib/std: the register types bao1x-hal's BIO driver needs
 bao1x = ["utralib/bao1x", "utralib/std"]
 
@@ -81,4 +89,5 @@ debug = false
 strip = false
 lto = "fat"
 incremental = true
-opt-level = "s"
+# "z": with "s" the two programs don't fit the dabao's application area
+opt-level = "z"
