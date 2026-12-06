@@ -723,7 +723,7 @@ export const FIRMWARE_SETS = {
     "xous.uf2": "dd3ed902007d5a30aede44b98d3859873be050b13c3cf4208a9fd7413a2b929d",
     "apps.uf2": "747746880979939947e72c00399688a5a6b1f74e096ffc2d1c275a471b529f97" } },
   // No box on this page: its check is on mpc.html. Listed so its files are named when dropped here.
-  sharedkey: { label: "shared-key signer 0.10.0", files: {
+  sharedkey: { label: "Seedless MPC signer 0.10.0", files: {
     "loader.uf2": LOADER,
     "xous.uf2": "a39587fb905dbcacf3a061698b9d668bf057f16cc5cec7d81f5c4fab8c5d4b2f",
     "apps.uf2": "ae6d6765665bd5eda54b4b33fee7834a20a682c7dae5964a6685a391cec021ac" } },
