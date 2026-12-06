@@ -30,10 +30,12 @@ jobs:
           mkdir -p _site/vendor _site/case _site/display
           cd dabao-app-eth-burner/tools/web
           cp index.html app.js style.css icon.svg card.png "$GITHUB_WORKSPACE/_site/"
+          cp mpc.html mpc.js mpc.css secp.js btc.js mpc.wasm "$GITHUB_WORKSPACE/_site/"
           cp vendor/* "$GITHUB_WORKSPACE/_site/vendor/"
           cp case/render.png case/*.stl case/*.scad "$GITHUB_WORKSPACE/_site/case/"
           cp display/*.jpg "$GITHUB_WORKSPACE/_site/display/"
           echo "562de2cfc9021c75453b04c75587d20311fb585a6fb4acce5d872d21036170c2  $GITHUB_WORKSPACE/_site/vendor/ethers-6.13.4.min.js" | sha256sum -c -
+          echo "a48eaa68f8b5faabf75415460b88551ccebf6567878d7f2009cde8bba7712855  $GITHUB_WORKSPACE/_site/mpc.wasm" | sha256sum -c -
           touch "$GITHUB_WORKSPACE/_site/.nojekyll"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
