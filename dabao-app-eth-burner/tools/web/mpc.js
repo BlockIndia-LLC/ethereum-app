@@ -506,7 +506,85 @@ async function runDemo() {
   catch (e) { say(`The demo stopped: ${e.message}`); out("demo-out", lines.join("\n"), "bad"); throw e; }
 }
 
+// ---------------------------------------------------------------- the firmware file check
+// The same check as the Workbench: each file is fingerprinted (SHA-256) in the browser and lands in
+// its slot by content, whatever it is called. A file of another project, or an unknown one, is
+// listed underneath and never fills a slot.
+const LOADER = "395fabaad8d83f76bf9c98c11da07a3bdff8529fc685265268560d61e6758fd7";
+export const FIRMWARE = { label: "shared-key signer 0.10.0", files: {
+  "loader.uf2": LOADER,
+  "xous.uf2": "a39587fb905dbcacf3a061698b9d668bf057f16cc5cec7d81f5c4fab8c5d4b2f",
+  "apps.uf2": "ae6d6765665bd5eda54b4b33fee7834a20a682c7dae5964a6685a391cec021ac" } };
+// Files of the other projects' releases, only to say "wrong project" instead of "unknown file".
+const OTHER_FIRMWARE = {
+  "860561c3bc44087abd05f74daa8281c7286e31034d338bc0365a87ddb8816c32": "touch-to-confirm signer 0.5.0",
+  "99ac1b9bfc3014ec12c8e9b38af068d70dcf3a64893aa082bd08c4a4bc1ab936": "touch-to-confirm signer 0.5.0",
+  "fdd80b198106f7e2a8120e2ac5740b5895ca9f1e1a1d206a3fe4e3b5d3959296": "touch-to-confirm signer 0.5.0",
+  "4f358f7f4039dfe7e333679caa1af35482d3207b8b7db45c59b19df81e004b3b": "Antelope signer 0.6.0",
+  "cfb3a56b8e90e2ceaa5d5e19257b5cdbb0aa2c8e3cbe0e0186f8d23f508c8d1f": "Antelope signer 0.6.0",
+  "6d9207770d618fad0bf00d0f0f566685b6c69bd016b71cad4cbccb199c34feff": "security key 0.1.1",
+  "46fec7fe67588894504e3fadaa53a585fe053411f31ab10db3a29694ff5eadf6": "security key 0.1.1",
+  "dd3ed902007d5a30aede44b98d3859873be050b13c3cf4208a9fd7413a2b929d": "display signer 0.7.1",
+  "747746880979939947e72c00399688a5a6b1f74e096ffc2d1c275a471b529f97": "display signer 0.7.1",
+};
+const ORDER = ["loader.uf2", "xous.uf2", "apps.uf2"];
+
+function fwDraw(box) {
+  const slots = box.querySelector(".slots");
+  slots.textContent = "";
+  ORDER.forEach((name, i) => {
+    const got = box.fw.slots[name];
+    const slot = el("div", `slot${got ? " ok" : ""}`);
+    slot.append(el("span", "slot-n", got ? "✓" : String(i + 1)), el("b", "", name),
+      el("span", "slot-s", got ? `${got.file} · ${(got.size / 1024).toFixed(0)} KB` : "waiting"),
+      el("span", "slot-h mono", `${FIRMWARE.files[name].slice(0, 12)}…`));
+    slot.title = `Published fingerprint (SHA-256): ${FIRMWARE.files[name]}`;
+    slots.append(slot);
+  });
+  const done = ORDER.filter(n => box.fw.slots[n]).length;
+  box.querySelector(".fwbar > div").style.width = `${done / 3 * 100}%`;
+  box.classList.toggle("ready", done === 3);
+  const msg = box.querySelector(".fwmsg");
+  msg.textContent = box.fw.busy ? "Reading the files…"
+    : done === 3 ? "All three files are the published ones. Copy them to the BAOCHIP drive in this order: loader, xous, apps."
+    : done ? `${done} of 3 checked. Still needed: ${ORDER.filter(n => !box.fw.slots[n]).join(", ")}.`
+    : "Waiting for the files.";
+  const strays = box.querySelector(".strays");
+  strays.textContent = "";
+  for (const t of box.fw.strays) strays.append(el("li", "bad", t));
+  if (done || box.fw.strays.length) {
+    const again = el("button", "quiet small", "Start over");
+    again.onclick = () => { box.fw = { slots: {}, strays: [], busy: false }; fwDraw(box); };
+    msg.append(" ", again);
+  }
+}
+
+export async function fwAdd(box, files) {
+  box.fw.busy = true; box.fw.strays = []; fwDraw(box);
+  for (const f of files) {
+    const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer())));
+    const here = ORDER.find(n => FIRMWARE.files[n] === hash);
+    if (here) box.fw.slots[here] = { file: f.name, size: f.size };
+    else box.fw.strays.push(OTHER_FIRMWARE[hash] ? `✗ ${f.name} belongs to the ${OTHER_FIRMWARE[hash]}, not to this project. Don't mix them.`
+      : `✗ ${f.name} is not one of the published files (its fingerprint starts ${hash.slice(0, 12)}…). Don't install it.`);
+  }
+  box.fw.busy = false; fwDraw(box);
+  log(`file check (${FIRMWARE.label}): ${ORDER.filter(n => box.fw.slots[n]).length} of 3 files in place, ${box.fw.strays.length} rejected`);
+}
+
+function fwInit(box) {
+  box.fw = { slots: {}, strays: [], busy: false };
+  const drop = box.querySelector(".drop"), input = box.querySelector("input");
+  const take = files => fwAdd(box, [...files]).catch(e => log(`file check: ${e.message}`));
+  input.onchange = () => { take(input.files); input.value = ""; };
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
+  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); });
+  drop.addEventListener("drop", e => take(e.dataTransfer.files));
+  fwDraw(box);
+}
+
 async function start() {
+  for (const box of document.querySelectorAll(".fwbox")) fwInit(box);
   page = await PageParty.create("This browser", SHARE_KEY);
   if (navigator.hid) {
     for (const d of await navigator.hid.getDevices()) if (d.vendorId === VID && d.productId === PID) await attach(d).catch(e => log(e.message));

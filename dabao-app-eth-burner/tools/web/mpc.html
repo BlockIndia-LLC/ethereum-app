@@ -83,12 +83,21 @@
     <p class="note">You do not need this to try the page: the demo below runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
     <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now. This build does shared-key signing only.</p>
     <ol class="steps">
-      <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.10.0" rel="noopener">release shared-key-v0.10.0</a>. The release lists each file's fingerprint (SHA-256).</li>
+      <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.10.0" rel="noopener">release shared-key-v0.10.0</a>.</li>
+      <li>Check them here before you use them:
+      <div class="fwbox">
+        <label class="drop"><input type="file" accept=".uf2" multiple><b>Drop the three files here</b><span>or click to choose them</span></label>
+        <div class="slots"></div>
+        <div class="fwbar"><div></div></div>
+        <p class="fwmsg">Waiting for the files.</p>
+        <ul class="strays"></ul>
+      </div></li>
       <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
       <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
       <li>Tap PROG once to start it. Do the same after every time you plug the board in: while the BAOCHIP drive shows, the board is waiting, not signing.</li>
       <li>Do the same for the second board, then click "Add a Dabao board" above, once for each board.</li>
     </ol>
+    <p class="note">The check compares each file's fingerprint (SHA-256) with the published one, inside your browser; the files are not sent anywhere. It shows that your download is the published file, not that the file matches the source: these builds cannot be reproduced byte for byte yet.</p>
   </section>
 
   <section>
