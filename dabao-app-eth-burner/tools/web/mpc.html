@@ -37,7 +37,7 @@
     <button id="b-add">Add a Dabao board</button>
     <button id="b-refresh" class="quiet">Read again</button>
     <p id="agree" class="note"></p>
-    <p class="note">A board needs the shared-key firmware (0.9.0 or later). Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
+    <p class="note">A board needs the <a href="#firmware">shared-key firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
   </section>
 
   <section>
@@ -76,6 +76,19 @@
     <button id="b-btc-send">Sign and send a test transaction</button>
     <div id="btc-out" class="out"></div>
     <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space; it learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
+  </section>
+
+  <section id="firmware">
+    <h2>The shared-key firmware <span class="tag">optional</span></h2>
+    <p class="note">You do not need this to try the page: the demo below runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
+    <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now. This build does shared-key signing only.</p>
+    <ol class="steps">
+      <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.10.0" rel="noopener">release shared-key-v0.10.0</a>. The release lists each file's fingerprint (SHA-256).</li>
+      <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
+      <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
+      <li>Tap PROG once to start it. Do the same after every time you plug the board in: while the BAOCHIP drive shows, the board is waiting, not signing.</li>
+      <li>Do the same for the second board, then click "Add a Dabao board" above, once for each board.</li>
+    </ol>
   </section>
 
   <section>
