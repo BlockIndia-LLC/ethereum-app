@@ -4,6 +4,9 @@
 bao1x, no screen): a burner wallet with no PIN and no recovery phrase, which signs only when the pad
 `PB1` is touched.
 
+On this branch, `mpc-signer`, two boards can also share one key, so that neither holds all of it: see
+[Shared key: a wallet with no seed phrase](#shared-key-a-wallet-with-no-seed-phrase).
+
 ![Nothing signs until you touch the board: the computer asks over USB, you touch a bare pad, the chip signs](docs/02-touch-to-confirm.png)
 
 ## Where this comes from
@@ -14,7 +17,8 @@ signer for a bare dabao (version 0.1.0: firmware, USB protocol and Python client
 
 BlocksIndia added: touch to confirm on pad `PB1` (0.3.0), the split into a front desk and an approver
 (0.4.0), the sealed keystore (0.5.0), the bootloader verification record, the browser page, the
-build-from-scratch steps and the Windows host scripts.
+build-from-scratch steps and the Windows host scripts. On this branch: shared-key signing (0.8.0 to
+0.10.0) around the Zcash Foundation's FROST library, its browser page and its Bitcoin test-network proof.
 
 ## Why open hardware
 
@@ -153,6 +157,149 @@ What the split still does **not** do:
 
 So the seed is out of the front desk's reach by both routes, memory and keystore, and the split is the
 structure that a display owned by the approver would complete.
+
+## Shared key: a wallet with no seed phrase
+
+Branch `mpc-signer` (0.10.0) adds threshold signing. One signing key is split into shares: each Dabao
+board holds one, and a browser can hold one too. **Any two shares sign together; one share alone can do
+nothing.** The whole key never exists anywhere, not while it is created and not while it signs, so there
+is no seed phrase to write down and nothing a thief can copy from one place.
+
+What comes out is one ordinary Schnorr signature (BIP-340), the kind Bitcoin Taproot uses. Nobody who
+checks it can tell that more than one device made it.
+
+**Try it: <https://dabao.blocksindia.com/mpc.html>.** The page's three-party demo runs without boards.
+With boards you need two, each with the shared-key firmware; the page links the
+[ready-made files](https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.10.0) and
+checks a download against their fingerprints.
+
+It ran on real boards: two boards and a browser made a 2-of-3 key, and two of its shares signed a
+transaction that Bitcoin's Signet test network confirmed in block 333866:
+[`9b02cf48…148a7fb8`](https://mempool.space/signet/tx/9b02cf48df4a29c5dca6679c475d9a23a311790e3cce49ae079cfe90148a7fb8).
+The network itself checked that signature.
+
+### How it works
+
+The signing scheme is FROST over secp256k1, from the Zcash Foundation's `frost-secp256k1-tr` crate
+(2.2), 2 of 2 or 2 of 3. This repository adds the part around it: the board's side of the protocol
+(`src/mpc.rs`), the touch, the storage, the checks below, and the hosts that carry the messages.
+
+The computer only carries messages between the parties. Each board checks what it is given:
+
+* **No dealer.** The key is created by the parties together (`keygen-1` to `keygen-3`). No device ever
+  holds all of it, not even for a moment.
+* **The one secret message is encrypted.** During key creation each party sends every other party a
+  secret contribution to that party's share. With three parties, a computer that could read those would
+  learn the key. Each is encrypted to its recipient (a one-time ECDH key on secp256k1, then
+  ChaCha20-Poly1305), so the computer in the middle carries bytes it cannot read.
+* **A setup check.** Every party ends key creation with a short hash of the key and of everything every
+  party published. If the computer swapped anything on the way, the parties' checks differ. Compare them
+  once (`mpc-status`; the page and the script do it for you).
+* **A touch on each signing board.** A board stores a new share only after a touch (`keygen-3`), and
+  takes part in a signature only after a touch (`sign-1`). It then completes the signature (`sign-2`)
+  only for the message it was touched for.
+* **A nonce is used once.** `sign-2` consumes it, whether it succeeds or not.
+
+A signature is for the shared key itself or, if the request asks, for the key's Taproot output key
+(BIP-341, key path only, as BIP-86 derives it). That is the key behind an ordinary `bc1p…` or `tb1p…`
+address, which is how the shared key spends Bitcoin.
+
+The share is kept in the board's keystore: application slot 160 (a header, written last) and slots 161
+to 180. It survives a reflash. On the board, each step of key creation took 50 to 110 ms and each
+signing step 65 to 90 ms.
+
+### Commands
+
+Added to the custom messages of `protocol.cddl`'s framing (`length || type 0x02 || CBOR map`). In a
+request, key 1 is the command, 2 is a party number or bytes, 3 a list of other parties' messages, 4 the
+number of parties and 5 is `1` for a Taproot signature.
+
+| Command | | Needs a touch |
+|---|---|---|
+| 16 `mpc-status` | does this party hold a share, which one, and its setup check | no |
+| 17 `keygen-1` | start key creation as party *n* of 2 or 3 | no |
+| 18 `keygen-2` | take the others' first messages; answer with one encrypted message for each | no |
+| 19 `keygen-3` | take those; store the share; answer with the shared public key and the setup check | yes |
+| 20 `sign-1` | agree to sign this message; answer with a one-time commitment | yes |
+| 21 `sign-2` | take the signing package; answer with this party's part of the signature | no |
+| 22 `package`, 23 `combine` | public arithmetic any party can do for the host: build the signing package, join the parts into the signature | no |
+
+### Three places the same code runs
+
+`src/mpc.rs` is one implementation, built three ways:
+
+* **On the board**, inside the approver process, behind the same touch as the Ethereum signer. Build
+  with the feature `mpc-only`: it leaves out Ethereum signing with the board's own key, because both
+  together do not fit the Dabao's application area (892,928 bytes).
+* **In the browser**, as WebAssembly (`mpc-wasm/`, 276 KB, no bindings generator). This is the page's
+  own share. It is kept in the browser's storage for the site, which is **not** sealed like a board's
+  share: clearing the site's data deletes it, and anything that can run script on that site can read it.
+* **On a computer**, as `mpc-party`, for tests only: it keeps its share in a plain file and approves by
+  itself.
+
+```sh
+# the board image (in the codespace, next to xous-core)
+cargo build --release --target riscv32imac-unknown-xous-elf --features board-dabao,bao1x,mpc-only
+cd ../../xous-core
+R=../ethereum-app/dabao-app-eth-burner/target/riscv32imac-unknown-xous-elf/release
+cargo xtask dabao $R/eth-approver $R/eth-burner --feature usb-bao1x/generic-hid --feature keystore/single-client
+
+# the browser's party: copy the result to tools/web/mpc.wasm
+cd mpc-wasm && cargo build --release --target wasm32-unknown-unknown
+
+# the unit tests, and the software party
+cargo test --release mpc
+cargo build --release --bin mpc-party
+```
+
+The unit tests in `src/mpc.rs` run whole key creations and signatures between parties in memory. Among
+them: any two of three sign for the same key, one share alone signs nothing, a computer in the middle
+changes the setup check, nothing is signed without a touch on each board, a board signs only the message
+it was touched for, and a nonce is used once.
+
+### The page
+
+`tools/web/mpc.html` (with `mpc.js`, `secp.js`, `btc.js` and `mpc.wasm`) does the computer's part in
+Chrome or Edge: it finds the boards over WebHID, carries the messages, and checks every signature itself
+with its own small BIP-340 verifier, which shares no code with the signing parties.
+
+* **Create a shared key** between the boards that are plugged in and the browser.
+* **Sign with two shares**, any two.
+* **Prove it on Bitcoin's test network** (Signet or Testnet4): the page shows the key's Taproot address,
+  looks up its coins, builds a transaction that sends them back to the same address with a short note,
+  has two shares sign it, and sends it. It talks to mempool.space for the coins and the sending, which
+  learns the address and the transaction, both public anyway.
+* **Try it without boards**: three parties in the page.
+
+`tools/web/test/btc.test.mjs` checks the page's Bitcoin code (address, transaction, the hash that is
+signed) against the test vectors published with BIP-341, and the verifier against BIP-340's:
+`node tools/web/test/btc.test.mjs wallet-test-vectors.json`.
+
+### Tested
+
+On two Dabao boards, from a Windows PC:
+
+* 2 of 2: two boards made a key and signed (`tools/windows/dabao-mpc.ps1`); the signature was checked
+  by a separate verifier (`bip340-verify.ps1`).
+* 2 of 3 with two boards and the software party: key made, all three setup checks the same. Then one
+  board was unplugged, and the other board and the software party signed for the same key.
+* 2 of 3 with two boards and the browser, from the page in Chrome: key made and messages signed.
+* The Signet transaction above: 10,000 sat in, 9,698 sat back to the same address, with the note
+  "Signed by 2 of 3 Dabao shares".
+
+### Limits
+
+* **The board cannot show what it signs.** A touch approves a message unseen; for Bitcoin that message
+  is a hash. A compromised computer could ask for a different one. The display build is what fixes
+  this, and it is not combined with this one yet.
+* **A lost share cannot be replaced.** A 2-of-3 key keeps working with one share lost, but there is no
+  way yet to make a new third share. Lose two and the key is gone.
+* **The browser's share is the weak one**, as said above. In a real setup the third share would be on a
+  third board, or with a service.
+* **The setup check has to be compared.** The boards cannot see each other. If nobody compares the
+  checks after key creation, a computer in the middle during key creation goes unnoticed.
+* A computer that withholds messages can stop a signature. It cannot forge one.
+* The whole thing is new code, not audited. Test networks and test money only.
 
 ## Build and run
 
@@ -308,9 +455,11 @@ no driver, nothing to install (PowerShell 7).
 | `dabao-flash.ps1 -Dir <folder> [-AppsOnly]` | asks the signer to reboot, waits for `BAOCHIP`, copies the firmware, starts it and prints the running version |
 | `dabao-sign-hello.ps1` | sends an EIP-191 request for `Hello`; touch `PB1` to approve |
 | `dabao-touch-meter.ps1` | shows the touch sensor's reading twice a second (`probe-confirm`) |
-| `dabao-hid-send.ps1 -Hex <type and message>` | sends one raw request and prints the reply |
+| `dabao-hid-send.ps1 -Hex <type and message> [-Match <text>]` | sends one raw request and prints the reply; `-Match` picks one board when two are plugged in |
+| `dabao-mpc.ps1 status\|keygen\|sign` | shared key: carries the messages between two boards (and, with `-Cloud 1`, a software party in a codespace), then checks the signature |
+| `bip340-verify.ps1` | checks a Schnorr (BIP-340) signature; used by `dabao-mpc.ps1` |
 
-They don't check signatures: the signer of a reply was recovered with `tools/ethlib.py`.
+The Ethereum scripts don't check signatures: the signer of a reply was recovered with `tools/ethlib.py`.
 
 ## Hardware tests
 
@@ -343,10 +492,13 @@ Not run on a board yet: sign-typed-data, a second board.
 | `src/ipc.rs` | the one message between the two processes |
 | `src/lib.rs` | the modules shared by the two binaries |
 | `src/confirm.rs` | approval of a signing request: touch pad (device) or a file (emulator) |
+| `src/mpc.rs` | shared-key (threshold) signing: one party's side of key creation and signing (unit tested) |
+| `src/party.rs` | `mpc-party`, a software party for tests on a computer |
+| `mpc-wasm/` | the same party built for the browser (WebAssembly) |
 | `src/protocol.rs` | framing, custom CBOR, HID chunking (unit tested) |
 | `src/transport.rs` | HID (device) and TCP (emulator) transports; answers get-version |
 | `protocol.cddl` | protocol definition |
 | `tools/eth_client.py`, `tools/ethlib.py` | host client and its Ethereum helpers |
-| `tools/web/` | browser wallet page (WebHID) and a local server for it |
+| `tools/web/` | browser wallet page (WebHID) and a local server for it; `mpc.html` is the shared-key page |
 | `tools/windows/*.ps1` | Windows host scripts: flash, sign, touch meter, raw requests |
 | `docs/` | illustrations for this README |
