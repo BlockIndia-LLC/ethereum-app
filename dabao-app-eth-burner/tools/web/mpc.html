@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dabao shared key: a wallet with no seed phrase</title>
+<title>Seedless MPC signer for Dabao: one key, three shares, any two sign</title>
 <meta name="description" content="Split one signing key between Dabao boards and this browser. Any two sign together; the whole key never exists anywhere.">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="stylesheet" href="style.css">
@@ -14,7 +14,7 @@
 
 <header class="bar">
   <div class="bar-in">
-    <span class="brand">Dabao shared key</span>
+    <span class="brand">Seedless MPC signer</span>
     <span class="by">by <a href="https://blocksindia.com/" target="_blank" rel="noopener">BlocksIndia</a></span>
     <span class="grow"></span>
     <span id="st" class="chip st">Starting</span>
@@ -37,7 +37,7 @@
     <button id="b-add">Add a Dabao board</button>
     <button id="b-refresh" class="quiet">Read again</button>
     <p id="agree" class="note"></p>
-    <p class="note">A board needs the <a href="#firmware">shared-key firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
+    <p class="note">A board needs the <a href="#firmware">Seedless MPC signer firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
   </section>
 
   <section>
@@ -79,9 +79,9 @@
   </section>
 
   <section id="firmware">
-    <h2>The shared-key firmware <span class="tag">optional</span></h2>
+    <h2>The Seedless MPC signer firmware <span class="tag">optional</span></h2>
     <p class="note">You do not need this to try the page: the demo below runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files.</p>
-    <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now. This build does shared-key signing only.</p>
+    <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now. This build does MPC signing only.</p>
     <ol class="steps">
       <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> from the <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.10.0" rel="noopener">release shared-key-v0.10.0</a>.</li>
       <li>Check them here before you use them:
