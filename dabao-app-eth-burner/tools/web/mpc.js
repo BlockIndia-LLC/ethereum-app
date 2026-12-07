@@ -1,4 +1,4 @@
-// Seedless MPC signer: one key shared between Dabao boards and this browser (FROST, secp256k1, BIP-340; 2-of-2 or 2-of-3).
+// Seedless Remote MPC signer: one key shared between Dabao boards and this browser (FROST, secp256k1, BIP-340; 2-of-2 or 2-of-3).
 //
 // This page does two jobs:
 //  * it carries the messages between the parties. Nothing it carries lets it sign or learn the key:
@@ -949,7 +949,7 @@ async function runDemo() {
 // its slot by content, whatever it is called. A file of another project, or an unknown one, is
 // listed underneath and never fills a slot.
 const LOADER = "395fabaad8d83f76bf9c98c11da07a3bdff8529fc685265268560d61e6758fd7";
-export const FIRMWARE = { label: "Seedless MPC signer 0.10.0", files: {
+export const FIRMWARE = { label: "Seedless Remote MPC signer 0.10.0", files: {
   "loader.uf2": LOADER,
   "xous.uf2": "a39587fb905dbcacf3a061698b9d668bf057f16cc5cec7d81f5c4fab8c5d4b2f",
   "apps.uf2": "ae6d6765665bd5eda54b4b33fee7834a20a682c7dae5964a6685a391cec021ac" } };
