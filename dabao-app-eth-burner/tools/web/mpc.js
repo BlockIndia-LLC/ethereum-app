@@ -4,17 +4,24 @@
 //  * it carries the messages between the parties. Nothing it carries lets it sign or learn the key:
 //    the one secret message of key setup travels encrypted from party to party;
 //  * it is a party itself: mpc.wasm is the board's own signing code, built for the browser.
-// Nothing leaves this computer: the page makes no network request except loading its own files.
+// The page makes no network request except loading its own files, with two exceptions that only
+// happen when asked for: mempool.space for the Bitcoin test (step 4), and public Nostr relays when a
+// signer in another place is invited (nostr.js; the relays carry encrypted notes they cannot read).
 
 import { hex, unhex, utf8, bip340Verify } from "./secp.js";
-import { taprootOutputKey, p2trAddress, p2trScript, noteScript, serialize, txid, vsize, taprootSighash } from "./btc.js";
+import { taprootOutputKey, p2trAddress, p2trScript, noteScript, serialize, parse, txid, vsize, taprootSighash } from "./btc.js";
+import { Session, newSecret } from "./nostr.js";
 
 // ---------------------------------------------------------------- constants
 const VID = 0x1d50, PID = 0x6197, USAGE_PAGE = 0xff00, TYPE_CUSTOM = 0x02;
 const CMD = { VERSION: 2, STATUS: 16, K1: 17, K2: 18, K3: 19, S1: 20, S2: 21, PACKAGE: 22, COMBINE: 23 };
 const ERRORS = { 1: "not approved", 2: "invalid request", 3: "unsupported", 4: "busy", 5: "internal error", 6: "not ready" };
 const TOUCH_MS = 21000;                         // the board waits 15 s for a touch
-const SHARE_KEY = "dabao-mpc-share-v2";         // where this browser keeps its share
+// Where this browser keeps its share. "?slot=name" in the address picks a second, separate share on
+// the same computer: for trying remote signing with two tabs, without boards.
+const SLOT = typeof location !== "undefined" ? /^[a-z0-9]{1,12}$/.exec(new URLSearchParams(location.search).get("slot") ?? "")?.[0] : null;
+const SHARE_KEY = "dabao-mpc-share-v2" + (SLOT ? "-" + SLOT : "");
+const APPROVE_MS = 180000;                      // how long a person far away gets to approve
 
 // "party number, then bytes": how parts are labelled in requests and replies
 const tag = (id, body) => Uint8Array.from([id, ...body]);
@@ -80,7 +87,7 @@ class BoardParty {
   kind = "board"; share = 0; of = 0; key = null; check = ""; version = "";
   constructor(device, name) {
     this.device = device; this.name = name; this.buf = []; this.waiter = null;
-    this.where = "sealed inside the board's chip";
+    this.where = "sealed inside the board's chip. The board is plugged into this computer";
     device.addEventListener("inputreport", e => {
       this.buf.push(...new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength));
       this.#deliver();
@@ -94,7 +101,9 @@ class BoardParty {
     this.buf = [];
     const w = this.waiter; this.waiter = null; w(body);
   }
-  async ask(message, timeoutMs = 5000) {
+  async ask(message, timeoutMs = 5000) { return answer(await this.raw(message, timeoutMs), this.name); }
+  // The reply as the board sent it (for a carrier that passes it on unread).
+  async raw(message, timeoutMs = 5000) {
     if (this.waiter) throw new Error(`${this.name} is still answering the previous request`);
     this.buf = [];
     const frame = new Uint8Array(5 + message.length);
@@ -112,7 +121,7 @@ class BoardParty {
     }
     const r = await reply;
     if (r[0] !== TYPE_CUSTOM) throw new Error(`${this.name} sent an unexpected reply`);
-    return answer(r.subarray(1), this.name);
+    return r.subarray(1);
   }
   approve() {}                                  // a board asks its owner itself: a touch
 }
@@ -148,7 +157,7 @@ async function loadWasm() {
   return wasmModule;
 }
 
-class PageParty {
+export class PageParty {
   kind = "page"; share = 0; of = 0; key = null; check = ""; version = ""; approved = false;
   static async create(name, storeKey) {
     const p = new PageParty();
@@ -165,15 +174,29 @@ class PageParty {
     p.wasm = (await WebAssembly.instantiate(await loadWasm(), { env })).exports;
     return p;
   }
-  async ask(message) {
+  async ask(message) { return answer(await this.raw(message), this.name); }
+  async raw(message) {
     const w = this.wasm, ptr = w.alloc(message.length);
     new Uint8Array(w.memory.buffer).set(message, ptr);
     const len = w.handle(ptr, message.length);
     w.dealloc(ptr, message.length);
-    const reply = new Uint8Array(w.memory.buffer).slice(w.reply_ptr(), w.reply_ptr() + len);
-    return answer(reply, this.name);
+    return new Uint8Array(w.memory.buffer).slice(w.reply_ptr(), w.reply_ptr() + len);
   }
   approve() { this.approved = true; }           // called only from a click of the person at the page
+}
+
+// ---------------------------------------------------------------- a party that is somewhere else
+// Its requests travel as encrypted notes through relays to the other person's page, which passes
+// the signing ones on to that person's board or browser share after they approve. `call` sends
+// one request and waits for its reply.
+export class RemoteParty {
+  kind = "remote"; share = 0; of = 0; key = null; check = ""; version = "";
+  constructor(call, name) { this.call = call; this.name = name; this.where = "with the other person, in another place"; }
+  // `about` says what the bytes to sign are, so the other person's page can show and check them
+  async ask(message, timeoutMs = 5000, about) {
+    return answer(await this.call(message, timeoutMs > 5000 ? APPROVE_MS : 20000, about), this.name);
+  }
+  approve() {}                                  // its owner approves on their own page
 }
 
 // ---------------------------------------------------------------- the protocol, as the carrier sees it
@@ -215,16 +238,21 @@ export async function keygen(list, turn = () => {}) {
 
 // One signature by two parties that hold shares of the same key: for the key itself, or with
 // `taproot` for its Taproot output key (what a Bitcoin address of this key checks against).
-export async function sign(a, b, message, turn = () => {}, taproot = false) {
-  const pair = [a, b], commitments = [], shares = [];
+// One of the two may be in another place; `about` tells that party's page what the message is.
+export async function sign(a, b, message, turn = () => {}, taproot = false, about) {
+  const pair = a.kind === "remote" ? [b, a] : [a, b], commitments = [], shares = [];
+  if (pair[0].kind === "remote") throw new Error("one of the two signers must be at this computer");
+  if (pair[0].share === pair[1].share) throw new Error(`both are share ${pair[0].share}: that is one share twice, and a signature needs two different shares`);
+  const far = pair[1].kind === "remote";
   for (const p of pair) {
     await turn(p, "approve signing");
-    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message }), TOUCH_MS)).get(8)));
+    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message }), TOUCH_MS, about)).get(8)));
   }
   await turn(null);
-  const pkg = (await a.ask(request(CMD.PACKAGE, { data: message, parts: commitments }))).get(8);
+  // the public arithmetic stays here when the other party is far away
+  const pkg = (await pair[0].ask(request(CMD.PACKAGE, { data: message, parts: commitments }))).get(8);
   for (const p of pair) shares.push(tag(p.share, (await p.ask(request(CMD.S2, { data: pkg, taproot }))).get(8)));
-  return (await b.ask(request(CMD.COMBINE, { data: pkg, parts: shares, taproot }))).get(8);
+  return (await pair[far ? 0 : 1].ask(request(CMD.COMBINE, { data: pkg, parts: shares, taproot }))).get(8);
 }
 
 // ---------------------------------------------------------------- the three-party demo (no boards)
@@ -269,7 +297,17 @@ export async function demo(say = () => {}) {
 const $ = id => document.getElementById(id);
 const boards = [];
 let page = null, busy = false, haveLock = false;
-const everyone = () => [...boards, ...(page ? [page] : [])];
+let far = null;                                 // the session with a signer in another place, if any
+const here = () => [...boards, ...(page ? [page] : [])];
+const everyone = () => [...here(), ...(far?.peer ? [far.peer] : [])];
+
+// What a party is called on the page: whose it is and which share, the same words in both windows.
+function label(p) {
+  if (!p.share) return p.kind === "remote" ? "Their signer" : p.name;
+  if (p.kind === "board") return `Your board (share ${p.share})`;
+  if (p.kind === "page") return `This browser (share ${p.share})`;
+  return `${p.remoteKind === "page" ? "Their browser" : "Their board"} (share ${p.share})`;
+}
 
 function log(text) {
   const box = $("log");
@@ -296,10 +334,19 @@ function setState(state, text) { document.body.dataset.state = state; $("st").te
 // Shown while a board waits for its owner.
 function turn(p, what) {
   const box = $("prompt");
+  if (far?.role === "host" && far.flow) {
+    if (p && p.kind !== "remote") flowSet(0, "now");
+    else if (p) { flowSet(0, "done"); flowSet(1, "done"); flowSet(2, "now"); }
+    else if (far.flow[2].state === "now") { flowSet(2, "done"); flowSet(3, "now"); }
+  }
   if (p && p.kind === "board") {
-    box.textContent = `Touch ${p.name} now (${what})`;
+    box.textContent = `Touch now: ${label(p)}, plugged into this computer (${what})`;
     box.hidden = false;
-    setState("touch", `Touch ${p.name}`);
+    setState("touch", "Touch your board");
+  } else if (p && p.kind === "remote") {
+    box.textContent = `Waiting for the other person to approve in their window: ${label(p)}`;
+    box.hidden = false;
+    setState("touch", "Waiting for the other person");
   } else {
     box.hidden = true;
     if (p) p.approve();                         // this page: the click that started this is the approval
@@ -311,14 +358,20 @@ function render() {
   const box = $("parties");
   box.textContent = "";
   for (const p of list) {
-    const card = el("div", "party" + (p.share ? " has" : ""));
-    card.append(el("h3", "", p.name), el("p", "where", `Share kept ${p.where}`));
+    const card = el("div", "party" + (p.share ? ` has s${p.share}` : ""));
+    card.append(el("h3", "", label(p)), el("p", "where", `Share kept ${p.where}`));
     const dl = el("dl");
     const row = (k, v, mono) => dl.append(el("dt", "", k), el("dd", mono ? "mono" : "", v));
     row("Software", p.version || "–");
     row("Holds", p.share ? `share ${p.share} of ${p.of}` : "no share");
     if (p.key) { row("Shared key", hex(p.key), true); row("Setup check", p.check, true); }
     card.append(dl);
+    if (p.kind === "board") {
+      const drop = el("button", "quiet small", "Remove from this window");
+      drop.disabled = busy;
+      drop.onclick = guard(() => detach(p));
+      card.append(drop);
+    }
     box.append(card);
   }
   const holders = list.filter(p => p.share);
@@ -333,21 +386,24 @@ function render() {
   const kept = new Set([...signers.querySelectorAll("input:checked")].map(i => i.value));
   signers.textContent = "";
   holders.forEach((p, k) => {
-    const label = el("label");
+    const row = el("label");
     const input = el("input");
     input.type = "checkbox"; input.value = p.name;
-    input.checked = kept.size ? kept.has(p.name) : k < 2;
-    label.append(input, ` ${p.name} (share ${p.share})`);
-    signers.append(label);
+    // with a signer far away, the usual pair is that one and the first one here
+    input.checked = kept.size ? kept.has(p.name) : far?.peer?.share ? (p === far.peer || p === holders[0]) : k < 2;
+    row.append(input, ` ${label(p)}`);
+    signers.append(row);
   });
   if (!holders.length) signers.append(el("span", "note", "Nobody holds a share yet: create a key first."));
 
-  $("b-keygen").textContent = list.length < 2 ? "Add a board first: a key needs 2 or 3 parties" : `Create a new shared key between these ${list.length} parties`;
-  $("b-keygen").disabled = busy || list.length < 2 || list.length > 3;
+  const local = here().length;
+  $("b-keygen").textContent = local < 2 ? "Add a board first: a key needs 2 or 3 parties" : `Create a new shared key between the ${local} parties at this computer`;
+  $("b-keygen").disabled = busy || local < 2 || local > 3 || far?.role === "guest";
   $("b-sign").disabled = busy || holders.length < 2;
   $("b-add").disabled = busy || !navigator.hid;
   $("b-refresh").disabled = busy;
   $("b-demo").disabled = busy;
+  renderFar();
   renderBitcoin().catch(e => log(`bitcoin: ${e.message}`));
   if (!busy) setState(boards.length ? "ready" : "none", boards.length ? `${boards.length} board${boards.length > 1 ? "s" : ""} + this browser` : "This browser only");
 }
@@ -391,6 +447,17 @@ async function attach(device) {
   log(`${name} connected ("${device.productName}")`);
 }
 
+// Take a board out of this window, so another window can use it. The browser forgets it too, or it
+// would come back by itself the next time this page loads.
+async function detach(p) {
+  const i = boards.indexOf(p);
+  if (i < 0) return;
+  boards.splice(i, 1);
+  try { await p.device.close(); } catch (e) { /* already closed */ }
+  try { await p.device.forget?.(); } catch (e) { /* older browsers: it stays allowed */ }
+  log(`${label(p)} removed from this window`);
+}
+
 async function addBoard() {
   const [device] = await navigator.hid.requestDevice({ filters: [{ vendorId: VID, productId: PID, usagePage: USAGE_PAGE }] });
   if (!device) { log("no board was picked"); return; }
@@ -398,7 +465,7 @@ async function addBoard() {
 }
 
 async function createKey() {
-  const list = everyone();
+  const list = here();                          // a key is made by parties in one place
   if (list.some(p => p.share) && !confirm("This replaces the share each of these parties holds now. Go on?")) return;
   out("keygen-out", "Working…");
   try {
@@ -416,14 +483,380 @@ async function signMessage() {
   const text = $("msg").value;
   if (!text) { out("sign-out", "Type a message to sign.", "bad"); return; }
   out("sign-out", "Working…");
+  const viaFar = pair.some(p => p.kind === "remote");
+  if (viaFar) flowStart(); else if (far) { far.flow = null; renderFlow(); }
   try {
     const message = utf8(text);
-    const signature = await sign(pair[0], pair[1], message, turn);
+    const signature = await sign(pair[0], pair[1], message, turn, false, { text });
     const xonly = pair[0].key.subarray(1);
     const ok = await bip340Verify(xonly, message, signature);
-    out("sign-out", `Signed by ${pair[0].name} and ${pair[1].name}.\nMessage: ${text}\nPublic key (x-only): ${hex(xonly)}\nSignature: ${hex(signature)}\nChecked by this page with separate arithmetic: ${ok ? "VALID" : "NOT VALID"}`, ok ? "good" : "bad");
+    if (viaFar) { flowSet(3, "done"); flowSet(4, ok ? "done" : "fail"); }
+    out("sign-out", `Signed by ${label(pair[0])} and ${label(pair[1])}.\nMessage: ${text}\nPublic key (x-only): ${hex(xonly)}\nSignature: ${hex(signature)}\nChecked by this page with separate arithmetic: ${ok ? "VALID" : "NOT VALID"}`, ok ? "good" : "bad");
     log(`signature ${hex(signature)} ${ok ? "valid" : "NOT VALID"}`);
-  } catch (e) { out("sign-out", `Not signed: ${e.message}`, "bad"); throw e; }
+  } catch (e) { if (viaFar) flowFail(e.message); out("sign-out", `Not signed: ${e.message}`, "bad"); throw e; }
+}
+
+// ---------------------------------------------------------------- a signer in another place
+// One page invites (the host, "Person 1": it asks for signatures), the other opens the invite link
+// (the guest, "Person 2": it answers). The link holds a one-time secret after the "#", which browsers
+// never send to a server. Whoever has the link can ask the guest to sign, so it goes to one person,
+// privately; and still nothing is signed until the guest sees the request, approves it, and (for a
+// board) touches it.
+const FAR_OK = new Set([CMD.VERSION, CMD.STATUS, CMD.S1, CMD.S2]);   // all a guest ever passes on
+const ASKS = {
+  [CMD.VERSION]: ["Which software do you run?", "its software version"],
+  [CMD.STATUS]: ["Which share do you hold?", "its share number and the shared public key"],
+  [CMD.S1]: ["Please sign, round 1 (waits for the other person to approve)", "approved: its round-1 commitment"],
+  [CMD.S2]: ["Please sign, round 2", "its half of the signature"],
+};
+const HOST_STEPS = ["Your side approves first (a board asks for a touch)", "The request goes through the relays, encrypted",
+  "The other person reads it, clicks Approve, and touches their board", "Round 2: each side gives its half of the signature",
+  "This page joins the two halves and checks the signature"];
+const GUEST_STEPS = ["A request arrives through the relays", "You read it and click Approve", "Your side approves (a board asks for a touch)",
+  "Your answer goes back through the relays", "Round 2: your side gives its half of the signature"];
+
+function farLog(t) { log(`relay: ${t}`); }
+
+function newFar(role, secret) {
+  const f = { role, secret, peer: null, hostHere: [], waiting: new Map(), done: new Map(), asking: null, approved: null, welcomed: false,
+    timer: null, wire: [], asked: new Map(), flow: null, saidAs: "", session: null };
+  f.session = new Session(secret, role, { log: farLog, onState: () => render(), onWire: farWire,
+    onNote: n => (role === "host" ? hostNote(n) : guestNote(n)).catch(e => log(`remote: ${e.message}`)) });
+  return f;
+}
+
+// Every note that goes out or comes in, in plain words, for the table on the page.
+function farWire(w) {
+  if (!far) return;
+  const n = w.note;
+  let words;
+  if (n.type === "who") words = "Is anyone there?";
+  else if (n.type === "hello") words = n.share ? `I am here, with ${n.kind === "page" ? "a browser share" : "a board"}: share ${n.share} of ${n.of}` : "I am here, with no share yet";
+  else if (n.type === "welcome") words = "Welcome: we are connected";
+  else if (n.type === "bye") words = "Goodbye: the session is over";
+  else if (n.type === "req") {
+    let c = -1;
+    try { c = cborDecode(unhex(n.cbor), 0)[0].get(1); } catch (e) { /* shown as unknown */ }
+    words = (ASKS[c]?.[0] ?? "A request this page does not pass on") + (far.asked.has(n.id) ? " (said again: no answer yet)" : "");
+    far.asked.set(n.id, c);
+  } else if (n.type === "res") {
+    const what = ASKS[far.asked.get(n.id)]?.[1] ?? "an answer";
+    words = n.error ? `Answer: no (${n.error})` : `Answer: ${what}`;
+  } else words = "a note of an unknown kind";
+  far.wire.push({ at: new Date().toLocaleTimeString(), dir: w.dir, words, bytes: w.bytes });
+  if (far.wire.length > 200) far.wire.shift();
+  renderWire();
+}
+
+// The steps of one signature, lit up as they happen.
+function flowStart() { if (far) { far.flow = (far.role === "host" ? HOST_STEPS : GUEST_STEPS).map(text => ({ text, state: "todo" })); renderFlow(); } }
+function flowSet(i, state) { if (far?.flow) { far.flow[i].state = state; renderFlow(); } }
+function flowFail(why) {
+  const s = far?.flow?.find(s => s.state === "now") ?? far?.flow?.find(s => s.state === "todo");
+  if (s) { s.state = "fail"; s.why = why; renderFlow(); }
+}
+
+async function invite() {
+  if (far) return;
+  far = newFar("host", newSecret());
+  await far.session.open();
+  // ask who is there until someone answers: a note sent before the other side listens is lost
+  far.timer = setInterval(() => { if (far && !far.peer) far.session.send({ type: "who" }); }, 10000);
+  log("invited a signer in another place: send them the link, privately");
+  render();
+}
+
+// One request to the guest; sent again every few seconds until its reply arrives (the guest acts on
+// a request once, however often it hears it).
+function farCall(message, timeoutMs, about) {
+  const session = far?.session;
+  if (!session) return Promise.reject(new Error("the session with the other person has ended"));
+  const id = hex(crypto.getRandomValues(new Uint8Array(8)));
+  const note = { type: "req", id, cbor: hex(message), ...(about ? { about } : {}) };
+  return new Promise((resolve, reject) => {
+    const again = setInterval(() => session.send(note), 8000);
+    const done = fn => v => { clearInterval(again); clearTimeout(limit); far?.waiting.delete(id); fn(v); };
+    const limit = setTimeout(done(() => reject(new Error("the other person's page did not answer in time"))), timeoutMs);
+    far.waiting.set(id, { resolve: done(resolve), reject: done(reject) });
+    session.send(note).then(ok => { if (!ok) log("remote: no relay is connected yet; trying again"); });
+  });
+}
+
+async function hostNote(n) {
+  if (!far || far.role !== "host") return;
+  if (n.type === "hello") {
+    await far.session.send({ type: "welcome", here: here().filter(p => p.share).map(p => ({ kind: p.kind, share: p.share, of: p.of })) });
+    if (!far.peer) {
+      far.peer = new RemoteParty(farCall, "Remote signer");
+      log("the other person's page joined");
+      $("signers").textContent = "";            // so the usual pair is ticked: the one here and this one
+    }
+    far.peer.remoteKind = n.kind === "page" ? "page" : "board";
+    if (!busy) await refresh(); else render();
+  } else if (n.type === "res") {
+    const w = far.waiting.get(n.id);
+    if (!w) return;
+    if (n.error) w.reject(new Error(`the other person's page: ${n.error}`)); else w.resolve(unhex(n.cbor));
+  } else if (n.type === "bye" && far.peer) {
+    log("the other person's page left");
+    far.peer = null;
+    render();
+  }
+}
+
+function hangUp() {
+  if (!far) return;
+  far.session.send({ type: "bye" }).finally(() => far?.session.close()).finally(() => {
+    clearInterval(far?.timer);
+    for (const w of far?.waiting?.values() ?? []) w.reject(new Error("the session was ended"));
+    far = null;
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    log("the session with the other person was ended");
+    render();
+  });
+}
+
+// ---- the guest
+async function join(secret) {
+  far = newFar("guest", secret);
+  await far.session.open();
+  far.timer = setInterval(() => { if (far && !far.welcomed) hello(); }, 10000);
+  hello();
+  log("joined a signing session from an invite link");
+  render();
+}
+
+// The party that answers for this page: the one picked, else the first that holds a share.
+function guestParty() {
+  const holders = here().filter(p => p.share);
+  const theirs = new Set((far?.hostHere ?? []).filter(h => h.kind === "board").map(h => h.share));
+  return holders.find(p => p.name === $("far-party").value) ?? holders.find(p => !theirs.has(p.share)) ?? holders[0] ?? null;
+}
+
+// Tell the other page what answers here; said again whenever that changes (a board was added).
+function hello() {
+  const p = guestParty();
+  far.saidAs = `${p?.kind}${p?.share}`;
+  return far.session.send({ type: "hello", kind: p?.kind ?? "", share: p?.share ?? 0, of: p?.of ?? 0 });
+}
+
+function guestReply(id, reply) {
+  far.done.set(id, reply);
+  return far.session.send({ type: "res", id, ...reply });
+}
+
+async function guestNote(n) {
+  if (!far || far.role !== "guest") return;
+  if (n.type === "welcome") {
+    far.hostHere = Array.isArray(n.here) ? n.here.slice(0, 3).map(h => ({ kind: h.kind === "page" ? "page" : "board", share: Number(h.share) || 0 })) : [];
+    if (!far.welcomed) { far.welcomed = true; log("the other person's page is connected"); }
+    render();
+    return;
+  }
+  if (n.type === "who") { far.welcomed = false; await hello(); return; }
+  if (n.type === "bye") { log("the other person ended the session"); far.welcomed = false; render(); return; }
+  if (n.type !== "req" || typeof n.id !== "string" || typeof n.cbor !== "string") return;
+  const before = far.done.get(n.id);
+  if (before) { if (before !== "working") await far.session.send({ type: "res", id: n.id, ...before }); return; }
+  let command, data, taproot;
+  try { const [m] = cborDecode(unhex(n.cbor), 0); command = m.get(1); data = m.get(2); taproot = m.get(5) === 1; }
+  catch (e) { await guestReply(n.id, { error: "that request can't be read" }); return; }
+  if (!FAR_OK.has(command)) { await guestReply(n.id, { error: "this page only answers signing requests" }); return; }
+  const party = guestParty();
+  if (!party) { await guestReply(n.id, { error: "no share at this computer yet" }); return; }
+  if (command === CMD.S1) {
+    // nothing is passed on yet: first the person here reads what it is and approves
+    let view;
+    try { view = await describe(data, n.about, party); }
+    catch (e) { await guestReply(n.id, { error: `refused without asking: ${e.message}` }); return; }
+    if (far.asking) await guestReply(far.asking.id, { error: "replaced by a newer request" });
+    far.done.set(n.id, "working");
+    far.asking = { id: n.id, cbor: n.cbor, view, party };
+    far.approved = null;
+    flowStart(); flowSet(0, "done"); flowSet(1, "now");
+    log(`a request to sign arrived: ${view.title}`);
+    render();
+    return;
+  }
+  if (command === CMD.S2 && (!far.approved || far.approved.party !== party || (far.approved.taproot !== null && far.approved.taproot !== taproot))) {
+    await guestReply(n.id, { error: "that is not the signature that was approved here" });
+    return;
+  }
+  if (busy) return;                             // the asker tries again in a few seconds
+  far.done.set(n.id, "working");
+  try {
+    const reply = await party.raw(unhex(n.cbor));
+    if (command === CMD.S2) { far.approved = null; flowSet(4, "done"); log(`${label(party)} gave its half of the signature`); }
+    await guestReply(n.id, { cbor: hex(reply) });
+  } catch (e) { if (command === CMD.S2) flowFail(e.message); await guestReply(n.id, { error: e.message }); }
+  if (command === CMD.S2) render();
+}
+
+// What the bytes to sign are, checked here: the asker's word is not taken for it.
+async function describe(data, about, party) {
+  if (!(data instanceof Uint8Array) || !data.length) throw new Error("nothing to sign");
+  if (about?.text !== undefined) {
+    if (hex(utf8(String(about.text))) !== hex(data)) throw new Error("the message shown is not the message to sign");
+    return { title: "a text message", taproot: false, lines: [["Message", String(about.text)]] };
+  }
+  if (about?.btc) {
+    const b = about.btc, tx = parse(unhex(b.tx));
+    const spent = b.spent.map(s => ({ value: BigInt(s.value), script: unhex(s.script) }));
+    if (spent.length !== tx.inputs.length) throw new Error("the transaction's coins are not all described");
+    if (hex(await taprootSighash(tx, b.index, spent)) !== hex(data)) throw new Error("the transaction shown is not what would be signed");
+    const mine = p2trAddress(await taprootOutputKey(party.key.subarray(1)));
+    const total = spent.reduce((a, s) => a + s.value, 0n), paid = tx.outputs.reduce((a, o) => a + o.value, 0n);
+    const lines = [["Network", `Bitcoin ${String(b.net).replace(/[^a-z0-9]/g, "")} (test money)`], ["Spends", `${total} satoshi`]];
+    for (const o of tx.outputs) {
+      if (o.script.length === 34 && o.script[0] === 0x51 && o.script[1] === 0x20) {
+        const to = p2trAddress(o.script.subarray(2));
+        lines.push(["Pays", `${o.value} satoshi to ${to}${to === mine ? " (the shared key's own address)" : " (ANOTHER address)"}`]);
+      } else if (o.script[0] === 0x6a) lines.push(["Note", new TextDecoder().decode(o.script.subarray(2))]);
+      else lines.push(["Pays", `${o.value} satoshi to an unusual output ${hex(o.script)}`]);
+    }
+    lines.push(["Fee", `${total - paid} satoshi`]);
+    return { title: "a Bitcoin test transaction", taproot: true, lines };
+  }
+  return { title: "bytes the asker did not explain", taproot: null, lines: [["Bytes", hex(data)]], warn: "The other page did not say what this is. Approve only if you know these exact bytes." };
+}
+
+async function approveFar() {
+  const a = far?.asking;
+  if (!a) return;
+  far.asking = null;
+  try {
+    flowSet(1, "done"); flowSet(2, "now");
+    turn(a.party, "approve signing");
+    const reply = await a.party.raw(unhex(a.cbor), TOUCH_MS);
+    answer(reply, label(a.party));              // throws if the party refused (no touch, no share)
+    far.approved = { taproot: a.view.taproot, party: a.party };
+    await guestReply(a.id, { cbor: hex(reply) });
+    flowSet(2, "done"); flowSet(3, "done"); flowSet(4, "now");
+    log(`approved: ${a.view.title}`);
+  } catch (e) { flowFail(e.message); await guestReply(a.id, { error: e.message }); throw e; }
+}
+
+async function refuseFar() {
+  const a = far?.asking;
+  if (!a) return;
+  far.asking = null;
+  flowFail("you refused");
+  await guestReply(a.id, { error: "the other person refused" });
+  log(`refused: ${a.view.title}`);
+}
+
+// ---- what the page shows about the session
+const TITLE = typeof document !== "undefined" ? document.title : "";
+
+function shareChip(share) { return el("span", `share s${share}`, `share ${share}`); }
+
+function signerLine(kind, share, yours) {
+  const d = el("div", "mapline");
+  d.append(kind === "page" ? (yours ? "This browser" : "Their browser") : (yours ? "Your board" : "Their board"), " ");
+  d.append(share ? shareChip(share) : el("span", "note", "(share not read yet)"));
+  return d;
+}
+
+function mapBox(cls, title, sub, lines) {
+  const b = el("div", `mapbox ${cls}`);
+  b.append(el("b", "", title), el("span", "note", sub), ...lines);
+  return b;
+}
+
+// Who is where: this window, the relays in the middle, the other window.
+function renderMap() {
+  const box = $("far-map");
+  box.hidden = !far;
+  box.textContent = "";
+  if (!far) return;
+  const host = far.role === "host", empty = text => [el("div", "mapline note", text)];
+  const mine = host ? here().filter(p => p.share) : [guestParty()].filter(Boolean);
+  const relays = far.session.status().map(r => {
+    const d = el("div", "mapline");
+    d.append(el("span", r.open ? "dot on" : "dot"), ` ${r.url.replace("wss://", "")}: ${r.open ? "connected" : "not connected"}`);
+    return d;
+  });
+  let theirs;
+  if (host) theirs = far.peer ? [signerLine(far.peer.remoteKind, far.peer.share, false)] : empty("nobody yet: send them the link");
+  else theirs = !far.welcomed ? empty("not connected yet") : far.hostHere.length ? far.hostHere.map(h => signerLine(h.kind, h.share, false)) : empty("connected");
+  box.append(
+    mapBox("me", "This window", host ? "Person 1: asks for the signature" : "Person 2: reads and approves", mine.length ? mine.map(p => signerLine(p.kind, p.share, true)) : empty("no share here yet")),
+    el("div", "maparrow", "⇄"),
+    mapBox("mid", "Public relays", "pass on encrypted notes; cannot read them", relays),
+    el("div", "maparrow", "⇄"),
+    mapBox("them", "The other window", host ? "Person 2: reads and approves" : "Person 1: asks for the signature", theirs));
+}
+
+function renderFlow() {
+  const box = $("far-steps");
+  if (!box) return;
+  box.hidden = !far?.flow;
+  box.textContent = "";
+  for (const s of far?.flow ?? []) {
+    const mark = { todo: "", now: " ← now", done: " ✓", fail: ` ✗ ${s.why ?? ""}` }[s.state];
+    box.append(el("li", s.state, s.text + mark));
+  }
+}
+
+function renderWire() {
+  const box = $("far-wire-box");
+  if (!box) return;
+  box.hidden = !far;
+  $("far-wire-n").textContent = String(far?.wire.length ?? 0);
+  const body = $("far-wire");
+  body.textContent = "";
+  for (const w of far?.wire ?? []) {
+    const tr = el("tr", w.dir);
+    tr.append(el("td", "", w.at), el("td", "", w.dir === "out" ? "sent →" : "← received"), el("td", "", w.words), el("td", "note", `${w.bytes} unreadable bytes`));
+    body.append(tr);
+  }
+}
+
+function renderFar() {
+  const host = $("far-host"), guest = $("far-guest");
+  if (!host) return;
+  const n = far?.session?.connected ?? 0;
+  document.title = (far ? (far.role === "host" ? "① Asking · " : "② Approving · ") : "") + TITLE;
+  guest.hidden = far?.role !== "guest";
+  host.hidden = far?.role === "guest";
+  $("b-invite").hidden = !!far;
+  $("b-invite").disabled = busy;
+  $("far-link").hidden = far?.role !== "host";
+  $("b-hangup").hidden = far?.role !== "host";
+  renderMap(); renderFlow(); renderWire();
+  if (far?.role === "host") {
+    $("far-url").value = `${location.origin}${location.pathname}#join=${far.secret}`;
+    $("far-state").textContent = far.peer ? `The other person is connected. Their signer is listed in step 1 as "${label(far.peer)}"; in step 3, tick it and yours, then sign.`
+      : "Waiting for the other person to open the link in their own browser.";
+    const same = far.peer?.share && here().some(p => p.share === far.peer.share);
+    $("far-hclash").hidden = !same;
+    $("far-hclash").textContent = same ? `The other window answers with share ${far.peer.share}, which this window holds too. Two different shares are needed: in the other window, pick another share under "Answer with". If it is the same board, remove it from one of the two windows (step 1).` : "";
+  } else { $("far-state").textContent = ""; $("far-hclash").hidden = true; }
+  if (far?.role !== "guest") return;
+  $("far-gstate").textContent = !n ? "Connecting to the relays…" : far.welcomed ? "Connected to the other person's page. Keep this page open; requests show up here."
+    : "Waiting for the other person's page.";
+  const pick = $("far-party"), was = pick.value, holders = here().filter(p => p.share);
+  pick.textContent = "";
+  for (const p of holders) { const o = el("option", "", label(p)); o.value = p.name; pick.append(o); }
+  if (holders.some(p => p.name === was)) pick.value = was;
+  $("far-none").hidden = holders.length > 0;
+  const clash = far.hostHere.filter(h => h.kind === "board" && here().some(p => p.kind === "board" && p.share === h.share)).map(h => h.share);
+  $("far-clash").hidden = !clash.length;
+  $("far-clash").textContent = clash.length ? `The board with share ${clash.join(" and ")} is open in this window and in the other window. A board can serve only one window: click "Remove from this window" on it in step 1, here or there.` : "";
+  const now = guestParty();
+  if (far.saidAs !== `${now?.kind}${now?.share}`) hello();   // what answers here changed: tell the other page
+  const ask = $("far-ask"), a = far.asking;
+  ask.hidden = !a;
+  if (a) {
+    $("far-what").textContent = `Request to sign ${a.view.title} with ${label(a.party)}`;
+    const dl = $("far-lines");
+    dl.textContent = "";
+    for (const [k, v] of a.view.lines) dl.append(el("dt", "", k), el("dd", "mono", v));
+    $("far-warn").hidden = !a.view.warn;
+    $("far-warn").textContent = a.view.warn ?? "";
+    $("b-approve").disabled = busy;
+    $("b-refuse").disabled = busy;
+  }
 }
 
 // ---------------------------------------------------------------- Bitcoin test network
@@ -463,6 +896,8 @@ async function sendBitcoin() {
   const pair = everyone().filter(p => names.includes(p.name));
   if (pair.length !== 2) { out("btc-out", "Pick exactly two parties in step 3.", "bad"); return; }
   out("btc-out", "Looking for coins…");
+  const viaFar = pair.some(p => p.kind === "remote");
+  if (viaFar) flowStart(); else if (far) { far.flow = null; renderFlow(); }
   try {
     const list = await coins();
     if (!list.length) throw new Error("this address has no coins yet: get some from the faucet, wait a few seconds and try again");
@@ -480,10 +915,13 @@ async function sendBitcoin() {
     tx.outputs[1].value = coin.value - fee;
     const sighash = await taprootSighash(tx, 0, [{ value: coin.value, script }]);
     out("btc-out", `Spending ${coin.value} satoshi, fee ${fee}. The parties now sign the hash ${hex(sighash)}…`);
-    const signature = await sign(pair[0], pair[1], sighash, turn, true);
+    // what a signer in another place is shown: the transaction itself, so their page works out the hash again
+    const about = { btc: { net: $("net").value, tx: hex(serialize(tx, false)), index: 0, spent: [{ value: String(coin.value), script: hex(script) }] } };
+    const signature = await sign(pair[0], pair[1], sighash, turn, true, about);
     if (!(await bip340Verify(btc.q, sighash, signature))) {
       throw new Error("the signature is not one for this address. Boards need firmware 0.10.0 for Bitcoin; nothing was sent");
     }
+    if (viaFar) { flowSet(3, "done"); flowSet(4, "done"); }
     tx.inputs[0].witness = [signature];
     const id = await txid(tx);
     const sent = await fetch(`${API()}/api/tx`, { method: "POST", body: hex(serialize(tx)) });
@@ -494,9 +932,9 @@ async function sendBitcoin() {
     box.textContent = "";
     const link = el("a", "", `${API()}/tx/${id}`);
     link.href = `${API()}/tx/${id}`; link.target = "_blank"; link.rel = "noopener";
-    box.append(el("span", "good", `Accepted by the Bitcoin ${$("net").value} network.\nSigned by ${pair[0].name} and ${pair[1].name}.\nTransaction: `), link);
+    box.append(el("span", "good", `Accepted by the Bitcoin ${$("net").value} network.\nSigned by ${label(pair[0])} and ${label(pair[1])}.\nTransaction: `), link);
     log(`bitcoin ${$("net").value} transaction ${id}`);
-  } catch (e) { out("btc-out", `Not sent: ${e.message}`, "bad"); throw e; }
+  } catch (e) { if (viaFar) flowFail(e.message); out("btc-out", `Not sent: ${e.message}`, "bad"); throw e; }
 }
 
 async function runDemo() {
@@ -601,7 +1039,15 @@ async function start() {
   $("b-btc-check").onclick = guard(async () => { try { await coins(); out("btc-out", ""); } catch (e) { out("btc-out", `Could not check: ${e.message}`, "bad"); throw e; } });
   $("b-btc-send").onclick = guard(sendBitcoin);
   $("net").onchange = () => { $("btc-coins").textContent = "not checked yet"; render(); };
+  $("b-invite").onclick = () => invite().catch(e => log(`remote: ${e.message}`));
+  $("b-hangup").onclick = hangUp;
+  $("b-copy").onclick = () => navigator.clipboard.writeText($("far-url").value).then(() => log("invite link copied"), () => { $("far-url").select(); log("select the link and copy it"); });
+  $("b-approve").onclick = guard(approveFar);
+  $("b-refuse").onclick = () => refuseFar().then(render);
+  $("far-party").onchange = () => { if (far?.role === "guest") hello(); };
   await refresh();
+  const invited = /^#join=([0-9a-f]{64})$/.exec(location.hash);
+  if (invited) await join(invited[1]).catch(e => log(`remote: ${e.message}`));
 }
 
 if (typeof document !== "undefined" && document.getElementById("parties")) {
