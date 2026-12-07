@@ -484,13 +484,13 @@
       <article class="card h-blue">
         <div class="card-top">
           <span class="glyph"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="7" r="3"/><circle cx="18" cy="7" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 7h6M7.5 9.6l3 5.8M16.5 9.6l-3 5.8" opacity=".55"/></svg></span>
-          <span class="status s-ok">Works on two boards</span>
+          <span class="status s-ok">Works on two boards, in two places</span>
         </div>
         <h3>Seedless MPC signer</h3>
-        <p class="lead">A wallet with no seed phrase. One key is split into three shares: two boards and your browser. Any two sign together, and the whole key never exists anywhere.</p>
-        <ul class="chips"><li>FROST 2 of 3</li><li>Bitcoin Taproot</li><li>Touch on PB1</li></ul>
-        <p class="fine">Tested with two boards and Chrome on Windows; it signed a <a href="https://mempool.space/signet/tx/9b02cf48df4a29c5dca6679c475d9a23a311790e3cce49ae079cfe90148a7fb8" rel="noopener" target="_blank">transaction on Bitcoin's Signet test network</a>. The board cannot show what it signs, and a lost share cannot be replaced yet.</p>
-        <div class="card-foot"><a class="go" href="mpc.html">Open <span aria-hidden="true">&rarr;</span></a><a class="src" href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">Source</a></div>
+        <p class="lead">A wallet with no seed phrase. One key is split into three shares: two boards and your browser. Any two sign together, and the whole key never exists anywhere. <b>The two signers can be in different places:</b> each keeps their own board, and the pages talk through public Nostr relays that cannot read a word.</p>
+        <ul class="chips"><li>FROST 2 of 3</li><li>Remote signing over Nostr</li><li>Bitcoin Taproot</li><li>Touch on PB1</li></ul>
+        <p class="fine">Tested with two boards and Chrome on Windows; it signed a <a href="https://mempool.space/signet/tx/9b02cf48df4a29c5dca6679c475d9a23a311790e3cce49ae079cfe90148a7fb8" rel="noopener" target="_blank">transaction on Bitcoin's Signet test network</a>. Remote signing tested with one board in Chrome and one in Edge on the same PC: the invited person reads each request on their own screen, approves, then touches their board. The board cannot show what it signs, and a lost share cannot be replaced yet.</p>
+        <div class="card-foot"><a class="go" href="mpc.html">Open <span aria-hidden="true">&rarr;</span></a><a class="src" href="mpc.html#remote">Remote signing</a><a class="src" href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">Source</a></div>
       </article>
     </div>
   </div>
