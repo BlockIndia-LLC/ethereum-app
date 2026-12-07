@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space wss://nos.lol wss://relay.primal.net; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seedless MPC signer for Dabao: one key, three shares, any two sign</title>
 <meta name="description" content="Split one signing key between Dabao boards and this browser. Any two sign together; the whole key never exists anywhere.">
@@ -37,7 +37,49 @@
     <button id="b-add">Add a Dabao board</button>
     <button id="b-refresh" class="quiet">Read again</button>
     <p id="agree" class="note"></p>
-    <p class="note">A board needs the <a href="#firmware">Seedless MPC signer firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it.</p>
+    <p class="note">A board needs the <a href="#firmware">Seedless MPC signer firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it. Boards look alike: the share number is what tells them apart, so a sticker with its share number on each board helps.</p>
+  </section>
+
+  <section id="remote">
+    <h2>A signer in another place <span class="tag">optional</span></h2>
+    <div id="far-host">
+      <p>The two shares that sign do not have to be in one room. If someone else holds a share of this key on their own board, invite them: their board stays with them, and nothing is signed until they read the request on their own screen and approve it.</p>
+      <button id="b-invite" class="quiet">Invite a signer in another place</button>
+      <div id="far-link" hidden>
+        <label class="note" for="far-url">Send this link to that one person, privately. Anyone who has it can ask them to sign.</label>
+        <input type="text" id="far-url" readonly>
+        <button id="b-copy" class="quiet">Copy the link</button>
+        <button id="b-hangup" class="quiet">End the session</button>
+      </div>
+      <p id="far-state" class="note"></p>
+      <p id="far-hclash" class="warn" hidden></p>
+    </div>
+    <div id="far-guest" hidden>
+      <p><b>You were invited to sign with your share.</b> Add your board in step 1 if it is not listed. Requests from the other person show up here; nothing is signed until you approve one.</p>
+      <p id="far-gstate" class="note"></p>
+      <label class="note" for="far-party">Answer with</label>
+      <select id="far-party"></select>
+      <p id="far-clash" class="warn" hidden></p>
+      <p id="far-none" class="warn" hidden>Nothing at this computer holds a share yet: add your board in step 1.</p>
+      <div id="far-ask" class="ask" hidden>
+        <h3 id="far-what"></h3>
+        <dl id="far-lines" class="kv"></dl>
+        <p id="far-warn" class="warn" hidden></p>
+        <button id="b-approve">Approve</button>
+        <button id="b-refuse" class="quiet">Refuse</button>
+        <p class="note">This page worked out what is being signed from the request itself. After you approve, a board also asks for a touch.</p>
+      </div>
+    </div>
+    <div id="far-map" class="map" hidden></div>
+    <ol id="far-steps" class="flow" hidden></ol>
+    <details id="far-wire-box" class="wire" hidden open>
+      <summary>What went through the relays: <span id="far-wire-n">0</span> notes</summary>
+      <table>
+        <thead><tr><th>Time</th><th></th><th>What the note said (only the two pages can read this)</th><th>What a relay saw</th></tr></thead>
+        <tbody id="far-wire"></tbody>
+      </table>
+    </details>
+    <p class="note">The two pages talk through public Nostr relays (nos.lol and relay.primal.net). Every note is encrypted with a key from the link, so a relay cannot read or forge one; it can only delay or drop it, and it sees each side's network address. Both pages must stay open, and each board must stay plugged in, until the signature is done. Creating a key still happens with all its parties at one computer.</p>
   </section>
 
   <section>

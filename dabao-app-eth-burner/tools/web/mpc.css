@@ -18,3 +18,31 @@
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--inset); color: var(--text); }
+#far-url { margin: 4px 0 8px; font-family: var(--mono); font-size: 13px; }
+.ask { margin: 14px 0 0; padding: 12px 14px; border: 2px solid var(--accent); border-radius: 10px; }
+.ask h3 { margin: 0 0 8px; font-size: 16px; }
+/* a colour per share number, the same in every window */
+.s1 { --share: #60a5fa; } .s2 { --share: #c084fc; } .s3 { --share: #f0895d; }
+.party.has { border-left: 6px solid var(--share, var(--ok)); }
+.share { display: inline-block; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; border: 2px solid var(--share); color: var(--text); }
+.map { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 14px 0; }
+.mapbox { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--inset); font-size: 14px; }
+.mapbox.me { border-color: var(--accent); border-width: 2px; }
+.mapbox.mid { border-style: dashed; }
+.mapline { overflow-wrap: anywhere; }
+.maparrow { align-self: center; font-size: 22px; color: var(--muted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
+.dot.on { background: var(--ok); }
+.flow { margin: 0 0 14px; padding-left: 24px; font-size: 14px; }
+.flow li { padding: 2px 0; color: var(--muted); }
+.flow li.now { color: var(--text); font-weight: 700; }
+.flow li.done { color: var(--ok); }
+.flow li.fail { color: var(--bad); font-weight: 600; }
+.wire { margin: 0 0 12px; font-size: 13px; }
+.wire summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.wire table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.wire th, .wire td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.wire th { color: var(--muted); font-weight: 600; }
+.wire td:nth-child(1), .wire td:nth-child(2) { white-space: nowrap; }
+.wire tr.out td:nth-child(2) { color: var(--accent); }
+.wire tr.in td:nth-child(2) { color: var(--ok); }

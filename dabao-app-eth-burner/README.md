@@ -271,10 +271,38 @@ with its own small BIP-340 verifier, which shares no code with the signing parti
   has two shares sign it, and sends it. It talks to mempool.space for the coins and the sending, which
   learns the address and the transaction, both public anyway.
 * **Try it without boards**: three parties in the page.
+* **A signer in another place** (see below).
 
 `tools/web/test/btc.test.mjs` checks the page's Bitcoin code (address, transaction, the hash that is
 signed) against the test vectors published with BIP-341, and the verifier against BIP-340's:
 `node tools/web/test/btc.test.mjs wallet-test-vectors.json`.
+
+### A signer in another place
+
+The two shares that sign need not be at one computer. One page invites: it makes a link with a one-time
+secret after the `#` (browsers never send that part to a server). The other person opens the link on
+their own computer, with their own board. From then on the first page can ask the second to sign, and
+the second passes the request to its board only after its owner has read it and clicked Approve; a
+board then asks for its touch as usual.
+
+* **Carrier: public Nostr relays** (`tools/web/nostr.js`, nos.lol and relay.primal.net). Each side
+  signs its relay events with a throwaway key made for the session. Every note is encrypted with
+  AES-256-GCM under a key derived from the link, one key per direction. A relay cannot read or forge a
+  note. It can delay or drop one, and it sees each side's network address.
+* **The guest's page checks what it is asked to sign.** For a text it compares the text with the
+  bytes. For a Bitcoin transaction the asker sends the transaction, and the guest's page works out the
+  hash again and shows the amounts, the addresses and the fee. A request that does not match is refused
+  without asking. The guest only ever passes on four commands: version, status, sign 1 and sign 2.
+* **A request is acted on once.** The asker repeats a request until it is answered, because relays
+  keep no copy of these notes; the guest remembers each request's number and never runs one twice.
+* **Limits.** Both pages stay open and each board stays plugged in until the signature is done: a
+  board keeps its half-finished signature in memory only. Whoever has the link can ask the guest to
+  sign, so it goes to one person, privately. Key creation still needs all parties at one computer.
+* The relay notes are this page's own format, not NIP-44 or NIP-59, and not compatible with FROSTR or
+  Keep, two existing projects that coordinate FROST signing over Nostr.
+
+`node tools/web/test/nostr.test.mjs` checks the relay signing against BIP-340's vectors; with `live`
+it also sends one note each way through the public relays.
 
 ### Tested
 
@@ -287,6 +315,11 @@ On two Dabao boards, from a Windows PC:
 * 2 of 3 with two boards and the browser, from the page in Chrome: key made and messages signed.
 * The Signet transaction above: 10,000 sat in, 9,698 sat back to the same address, with the note
   "Signed by 2 of 3 Dabao shares".
+* A signer in another place, with two boards: one board in Chrome and the other in Edge on the same
+  PC, talking only through the public relays. A text was signed, each board touched in its own
+  window, and the signature checked as valid. With two browser shares in two tabs: a request
+  refused, and a Bitcoin transaction shown, approved and signed. Not yet tried from two different
+  networks, and no Bitcoin transaction has been sent this way with boards.
 
 ### Limits
 
