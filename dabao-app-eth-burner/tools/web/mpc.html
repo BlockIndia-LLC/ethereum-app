@@ -83,11 +83,13 @@
   </section>
 
   <section>
-    <h2>2. Create a shared key</h2>
-    <p>Every party listed above gets one share of a new key. Any two of them will be able to sign.</p>
-    <div class="warn">This replaces the share each party holds now. A key that loses two of its shares is gone for good.</div>
-    <button id="b-keygen">Create a new shared key</button>
-    <div id="keygen-out" class="out"></div>
+    <details id="keygen-box" class="step" open>
+      <summary><h2>2. Create a shared key</h2> <span id="keygen-sum" class="note"></span></summary>
+      <p>Every party listed above gets one share of a new key. Any two of them will be able to sign.</p>
+      <div class="warn">This replaces the share each party holds now. A key that loses two of its shares is gone for good.</div>
+      <button id="b-keygen">Create a new shared key</button>
+      <div id="keygen-out" class="out"></div>
+    </details>
   </section>
 
   <section>

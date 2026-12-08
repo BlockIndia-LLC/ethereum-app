@@ -396,6 +396,10 @@ function render() {
   });
   if (!holders.length) signers.append(el("span", "note", "Nobody holds a share yet: create a key first."));
 
+  // With a key already here, creating one is the rare and risky step: keep it folded away.
+  const hasKey = here().some(p => p.share), fold = $("keygen-box");
+  if (fold.dataset.has !== String(hasKey)) { fold.dataset.has = String(hasKey); fold.open = !hasKey; }
+  $("keygen-sum").textContent = hasKey ? "Done: the parties here already hold a key. Open this only to replace it." : "";
   const local = here().length;
   $("b-keygen").textContent = local < 2 ? "Add a board first: a key needs 2 or 3 parties" : `Create a new shared key between the ${local} parties at this computer`;
   $("b-keygen").disabled = busy || local < 2 || local > 3 || far?.role === "guest";
@@ -472,6 +476,7 @@ async function createKey() {
     const { key, check } = await keygen(list, turn);
     out("keygen-out", `New key created between ${list.length} parties; any 2 can sign.\nPublic key ${key}\nAll parties report the same ${check}.`, "good");
     log(`new shared key ${key}, ${check}`);
+    $("keygen-box").dataset.has = "true";        // stay open, so the result can be read
   } catch (e) { out("keygen-out", `No key was created: ${e.message}`, "bad"); throw e; }
 }
 
@@ -1046,6 +1051,12 @@ async function start() {
   $("b-refuse").onclick = () => refuseFar().then(render);
   $("far-party").onchange = () => { if (far?.role === "guest") hello(); };
   await refresh();
+  // An invite link opened in a tab that already shows this page only changes the part after "#",
+  // which does not load the page again by itself.
+  window.addEventListener("hashchange", () => {
+    const m = /^#join=([0-9a-f]{64})$/.exec(location.hash);
+    if (m && far?.secret !== m[1]) location.reload();
+  });
   const invited = /^#join=([0-9a-f]{64})$/.exec(location.hash);
   if (invited) await join(invited[1]).catch(e => log(`remote: ${e.message}`));
 }

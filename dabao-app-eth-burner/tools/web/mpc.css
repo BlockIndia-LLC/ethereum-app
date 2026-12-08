@@ -46,3 +46,6 @@ select { font: inherit; padding: 5px 8px; border-radius: 8px; border: 1px solid 
 .wire td:nth-child(1), .wire td:nth-child(2) { white-space: nowrap; }
 .wire tr.out td:nth-child(2) { color: var(--accent); }
 .wire tr.in td:nth-child(2) { color: var(--ok); }
+details.step > summary { cursor: pointer; }
+details.step > summary h2 { display: inline; margin: 0; }
+details.step[open] > summary { margin-bottom: 10px; }
