@@ -254,15 +254,92 @@ fn stored(slots: &mut dyn Slots) -> Result<(KeyPackage, PublicKeyPackage), Failu
     Ok((key, group))
 }
 
-fn touch(confirm: &mut dyn Confirm, what: &str) -> Result<(), Failure> {
+// ---- what a board with a screen shows: 10 lines of 20 characters, RGB565 colours
+const COLS: usize = 20;
+const ROWS: usize = 10;
+const WHITE: u16 = 0xffff;
+const YELLOW: u16 = 0xffe0;
+const CYAN: u16 = 0x07ff;
+const GREEN: u16 = 0x07e0;
+const ORANGE: u16 = 0xfd20;
+const RED: u16 = 0xf800;
+const GREY: u16 = 0xc618;
+
+type ScreenLine = (u16, String);
+
+fn wrap(colour: u16, text: &str, width: usize) -> Vec<ScreenLine> {
+    let all: Vec<char> = text.chars().collect();
+    all.chunks(width.max(1)).map(|c| (colour, c.iter().collect())).collect()
+}
+
+/// The screen for one signing request. Text that is all printable is shown as
+/// text (a long one is cut, and says so); anything else as a fingerprint: the
+/// 32 bytes themselves, or the SHA-256 of a longer message.
+fn sign_lines(message: &[u8], share: u8, prompt: &str) -> Vec<ScreenLine> {
+    let mut lines = wrap(YELLOW, &format!("SIGN WITH SHARE {share}"), COLS);
+    if message.iter().all(|b| (b' '..=b'~').contains(b)) {
+        let mut body = wrap(WHITE, &String::from_utf8_lossy(message), COLS);
+        let room = ROWS - 3;
+        if body.len() > room {
+            body.truncate(room);
+            lines.extend(body);
+            lines.extend(wrap(ORANGE, &format!("...of {} bytes", message.len()), COLS));
+        } else {
+            lines.extend(body);
+        }
+    } else if message.len() == 32 {
+        lines.extend(wrap(GREY, "Not text. It is:", COLS));
+        lines.extend(wrap(CYAN, &hex(message), 16));
+    } else {
+        lines.extend(wrap(GREY, &format!("{} bytes, SHA-256:", message.len()), COLS));
+        lines.extend(wrap(CYAN, &hex(&Sha256::digest(message)), 16));
+    }
+    lines.extend(wrap(GREEN, prompt, COLS));
+    lines
+}
+
+/// The screen between requests: what just happened.
+fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
+    let mut lines = wrap(colour, head, COLS);
+    lines.push((WHITE, String::new()));
+    lines.extend(wrap(WHITE, "Seedless MPC signer", COLS));
+    lines.extend(wrap(GREY, &format!("version {}", crate::VERSION), COLS));
+    if !more.is_empty() {
+        lines.push((WHITE, String::new()));
+        lines.extend(wrap(CYAN, more, COLS));
+    }
+    lines.truncate(ROWS);
+    confirm.show(&lines).ok();
+}
+
+/// What this board holds, for the screen.
+pub fn ready(slots: &mut dyn Slots, confirm: &mut dyn Confirm) {
+    match load(slots) {
+        Some((key, group, check)) => {
+            let share = key.identifier().serialize().last().copied().unwrap_or(0);
+            let more = format!("Share {share} of {}     Check {}", group.verifying_shares().len(), hex(&check));
+            status(confirm, "READY", GREEN, &more)
+        }
+        None => status(confirm, "READY", GREEN, "No key share yet"),
+    }
+}
+
+/// Ask the person holding the board. What is asked goes on the screen first, in
+/// full: if it can't be shown, nothing is asked.
+fn touch(confirm: &mut dyn Confirm, what: &str, lines: &[ScreenLine]) -> Result<(), Failure> {
     let (how, secs) = (confirm.how(), confirm.timeout().as_secs());
+    confirm.show(lines).map_err(|why| (ErrorCode::NotReady, format!("can't show the request: {why}")))?;
     log::info!("{what}: {how} within {secs} s to approve");
     match confirm.confirm() {
         Decision::Approved => Ok(()),
         Decision::TimedOut(seen) => {
+            status(confirm, "NOT APPROVED", RED, "");
             Err((ErrorCode::UserRejected, format!("not approved: {how} within {secs} s ({seen})")))
         }
-        Decision::Unavailable(why) => Err((ErrorCode::NotReady, format!("can't ask for approval: {why}"))),
+        Decision::Unavailable(why) => {
+            status(confirm, "TOUCH PAD FAILED", RED, "");
+            Err((ErrorCode::NotReady, format!("can't ask for approval: {why}")))
+        }
     }
 }
 
@@ -369,10 +446,17 @@ impl Mpc {
                 let public = group.verifying_key().serialize().map_err(internal("group key"))?;
                 let check = setup_check(&public, total, &published);
                 // storing replaces any share this board held: that takes a touch
-                touch(confirm, "store a new key share")?;
+                let mut lines = wrap(YELLOW, "STORE NEW KEY SHARE", COLS);
+                lines.extend(wrap(WHITE, &format!("Share {} of {total}", key.identifier().serialize().last().copied().unwrap_or(0)), COLS));
+                lines.extend(wrap(ORANGE, "Replaces any share  on this board", COLS));
+                lines.extend(wrap(GREY, "Setup check:", COLS));
+                lines.extend(wrap(CYAN, &hex(&check), COLS));
+                lines.extend(wrap(GREEN, confirm.prompt(), COLS));
+                touch(confirm, "store a new key share", &lines)?;
                 save(slots, &key, &group, &check)?;
                 self.signing = None;
                 log::info!("new key share stored");
+                ready(slots, confirm);
                 Ok(protocol::text_and_bytes_response(&format!("setup check {}", hex(&check)), &public))
             }
 
@@ -383,7 +467,9 @@ impl Mpc {
                 }
                 let (key, _) = stored(slots)?;
                 self.signing = None;
-                touch(confirm, "sign with this board's share")?;
+                let share = key.identifier().serialize().last().copied().unwrap_or(0);
+                touch(confirm, "sign with this board's share", &sign_lines(&req.data, share, confirm.prompt()))?;
+                status(confirm, "APPROVED", GREEN, "Waiting for the     other signer");
                 let (nonces, commitments) = frost::round1::commit(key.signing_share(), &mut OsRng);
                 self.signing = Some((req.data.clone(), nonces));
                 Ok(protocol::bytes_response(&commitments.serialize().map_err(internal("commitments"))?))
@@ -403,6 +489,7 @@ impl Mpc {
                 }
                 .map_err(bad("sign step 2"))?;
                 log::info!("signed with this board's share");
+                status(confirm, "SIGNED", GREEN, if req.taproot { "For the Bitcoin     address of this key" } else { "" });
                 Ok(protocol::bytes_response(&share.serialize()))
             }
 

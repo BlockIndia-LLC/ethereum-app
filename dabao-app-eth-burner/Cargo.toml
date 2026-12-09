@@ -1,6 +1,6 @@
 [package]
 name = "dabao-eth-burner"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Ethereum burner signer for a bare dabao (Xous, no screen, USB HID)"
@@ -84,6 +84,8 @@ board-dabao = [
 # signing code as well, the two programs don't fit the dabao's application
 # area (892,928 bytes).
 mpc-only = []
+# A Waveshare Pico-LCD-1.3 on a BIO core: what is asked is shown before the touch (see src/screen.rs).
+screen = []
 # utralib/std: the register types bao1x-hal's BIO driver needs
 bao1x = ["utralib/bao1x", "utralib/std"]
 

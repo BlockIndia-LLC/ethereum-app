@@ -24,6 +24,12 @@ pub enum Decision {
 pub trait Confirm {
     /// Human-readable name of what to do, for the log and error messages.
     fn how(&self) -> &'static str;
+    /// The same, as the last line of the screen (at most 20 characters).
+    fn prompt(&self) -> &'static str { "Approve" }
+    /// Put what is being asked on the device's own screen, as lines of a colour
+    /// (RGB565) and text. An error means it is not there, and nothing must be
+    /// approved. Without a screen this does nothing.
+    fn show(&mut self, _lines: &[(u16, String)]) -> Result<(), String> { Ok(()) }
     fn timeout(&self) -> Duration;
     fn confirm(&mut self) -> Decision;
     /// Development aid: what the sensor reads over the next half second, as
@@ -36,6 +42,9 @@ pub trait Confirm {
 pub struct Touch {
     pad: Option<bio_lib::captouch::Captouch>,
     why_not: String,
+    /// After the pad: the screen adds its pins to the BIO mapping without
+    /// disturbing the pad's.
+    screen: crate::screen::Screen,
 }
 
 #[cfg(target_os = "xous")]
@@ -51,11 +60,11 @@ impl Touch {
         match bio_lib::captouch::Captouch::new(arbitrary_int::u5::new(Self::BIO_PIN), None) {
             Ok(pad) => {
                 log::info!("touch-to-confirm on pad PB1 (BIO pin {})", Self::BIO_PIN);
-                Touch { pad: Some(pad), why_not: String::new() }
+                Touch { pad: Some(pad), why_not: String::new(), screen: crate::screen::Screen::new() }
             }
             Err(e) => {
                 log::error!("no touch sensor, signing is disabled: {e:?}");
-                Touch { pad: None, why_not: format!("{e:?}") }
+                Touch { pad: None, why_not: format!("{e:?}"), screen: crate::screen::Screen::new() }
             }
         }
     }
@@ -64,6 +73,14 @@ impl Touch {
 #[cfg(target_os = "xous")]
 impl Confirm for Touch {
     fn how(&self) -> &'static str { "touch pad PB1" }
+
+    fn prompt(&self) -> &'static str { "Touch pad to approve" }
+
+    fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
+        let lines: Vec<crate::screen::Line> =
+            lines.iter().map(|(colour, text)| crate::screen::Line { colour: *colour, text: text.clone() }).collect();
+        self.screen.show(&lines)
+    }
 
     fn timeout(&self) -> Duration { DEFAULT_TIMEOUT }
 
@@ -148,6 +165,8 @@ impl HostFile {
 #[cfg(not(target_os = "xous"))]
 impl Confirm for HostFile {
     fn how(&self) -> &'static str { "create the approval file" }
+
+    fn prompt(&self) -> &'static str { "Approve with file" }
 
     fn timeout(&self) -> Duration { self.timeout }
 

@@ -341,6 +341,7 @@ pub fn run() -> ! {
     if let Ok(node) = burner.node(&path) {
         log::info!("burner address m/44'/60'/0'/0/0: {}", node.address().to_checksum(None));
     }
+    mpc::ready(burner.slots.as_mut(), &mut burner.confirm);
     use transport::Handler;
     ipc::serve(|ty, message| burner.request(ty, message))
 }
