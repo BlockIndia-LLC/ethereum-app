@@ -298,6 +298,65 @@ fn sign_lines(message: &[u8], share: u8, prompt: &str) -> Vec<ScreenLine> {
     lines
 }
 
+/// The words of a Nostr note, from what its id is the SHA-256 of (NIP-01):
+/// `[0,"<account>",<time>,1,[],"<content>"]`. Only a plain note (kind 1, no
+/// tags) of this board's own key is read; anything else is an error, so that
+/// what can't be shown is not signed.
+fn note_text(shown: &[u8], account: &[u8]) -> Result<String, &'static str> {
+    let text = core::str::from_utf8(shown).map_err(|_| "what is shown is not text")?;
+    let rest = text.strip_prefix(&format!("[0,\"{}\",", hex(account))).ok_or("not a note of this board's key")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || digits > 12 {
+        return Err("not a Nostr note");
+    }
+    let body = rest[digits..]
+        .strip_prefix(",1,[],\"")
+        .and_then(|r| r.strip_suffix("\"]"))
+        .ok_or("only a plain note can be shown: kind 1, no tags")?;
+    let mut out = String::new();
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            // an unescaped quote would end the content early: this is not one note
+            '"' => return Err("not a Nostr note"),
+            '\\' => match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some('n' | 'r' | 't' | 'b' | 'f') => out.push(' '),
+                Some('u') => {
+                    if chars.by_ref().take(4).filter(char::is_ascii_hexdigit).count() != 4 {
+                        return Err("not a Nostr note");
+                    }
+                    out.push('?')
+                }
+                _ => return Err("not a Nostr note"),
+            },
+            c if (' '..='~').contains(&c) => out.push(c),
+            // the screen has no letters beyond ASCII: shown as "?", and never hidden
+            _ => out.push('?'),
+        }
+    }
+    Ok(out)
+}
+
+/// The screen for a Nostr note: its words, cut if they don't fit, and that says so.
+fn note_lines(words: &str, share: u8, prompt: &str) -> Vec<ScreenLine> {
+    let mut lines = wrap(YELLOW, "POST PUBLIC NOTE", COLS);
+    lines.extend(wrap(GREY, &format!("Nostr, share {share}"), COLS));
+    let mut body = wrap(WHITE, words, COLS);
+    let room = ROWS - 4;
+    if body.len() > room {
+        body.truncate(room);
+        lines.extend(body);
+        lines.extend(wrap(ORANGE, &format!("...of {} letters", words.chars().count()), COLS));
+    } else {
+        lines.extend(body);
+    }
+    lines.extend(wrap(GREEN, prompt, COLS));
+    lines
+}
+
 /// The screen between requests: what just happened.
 fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
     let mut lines = wrap(colour, head, COLS);
@@ -465,10 +524,20 @@ impl Mpc {
                 if req.data.is_empty() || req.data.len() > MAX_MESSAGE {
                     return Err(invalid("a message of 1 to 4096 bytes"));
                 }
-                let (key, _) = stored(slots)?;
+                let (key, group) = stored(slots)?;
                 self.signing = None;
                 let share = key.identifier().serialize().last().copied().unwrap_or(0);
-                let lines = sign_lines(&req.data, share, confirm.prompt());
+                let lines = if req.shown.is_empty() {
+                    sign_lines(&req.data, share, confirm.prompt())
+                } else {
+                    // the board works the message out again from what it shows
+                    if Sha256::digest(&req.shown)[..] != req.data[..] {
+                        return Err(invalid("what would be shown is not what would be signed"));
+                    }
+                    let public = group.verifying_key().serialize().map_err(internal("group key"))?;
+                    let words = note_text(&req.shown, &public[1..]).map_err(invalid)?;
+                    note_lines(&words, share, confirm.prompt())
+                };
                 touch(confirm, "sign with this board's share", &lines)?;
                 status(confirm, "APPROVED", GREEN, "Waiting for the     other signer");
                 let (nonces, commitments) = frost::round1::commit(key.signing_share(), &mut OsRng);
@@ -561,10 +630,17 @@ mod tests {
     struct Finger {
         touches: bool,
         asked: u32,
+        /// Every line that was put on the screen.
+        screen: Vec<String>,
     }
 
     impl Confirm for Finger {
         fn how(&self) -> &'static str { "test" }
+
+        fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
+            self.screen.extend(lines.iter().map(|(_, text)| text.clone()));
+            Ok(())
+        }
 
         fn timeout(&self) -> Duration { Duration::from_secs(0) }
 
@@ -589,15 +665,17 @@ mod tests {
         finger: Finger,
         /// Ask for Taproot signatures.
         taproot: bool,
+        /// Sent with the next request as what is to be shown.
+        shown: Vec<u8>,
     }
 
     impl Board {
         fn new() -> Self {
-            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0 }, taproot: false }
+            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new() }, taproot: false, shown: Vec::new() }
         }
 
         fn ask(&mut self, command: u64, id: Option<u64>, total: Option<u64>, data: &[u8], parts: &[Vec<u8>]) -> Reply {
-            let req = MpcRequest { command, id, total, taproot: self.taproot, data: data.to_vec(), parts: parts.to_vec() };
+            let req = MpcRequest { command, id, total, taproot: self.taproot, data: data.to_vec(), parts: parts.to_vec(), shown: core::mem::take(&mut self.shown) };
             let reply = self.mpc.request(&req, &mut self.slots, &mut self.finger);
             let Value::Map(map) = ciborium::from_reader(&reply[..]).unwrap() else { panic!() };
             let field = |k: u64| map.iter().find(|(key, _)| key == &Value::Integer(k.into())).map(|(_, v)| v.clone());
@@ -757,6 +835,53 @@ mod tests {
         let sb = tag(1, &boards[1].ok(S2, &package, &[]).bytes);
         assert_ne!(boards[1].ask(COMBINE, None, None, &package, &[sa.clone(), sb.clone()]).status, 0);
         assert_ne!(boards[0].ask(COMBINE, None, None, &package, &[sa, sb]).status, 0);
+    }
+
+    #[test]
+    fn a_board_shows_the_words_of_a_note_it_worked_out_itself() {
+        let (mut boards, group) = group(2);
+        let account = hex(&group[1..]);
+        let note = format!("[0,\"{account}\",1765281434,1,[],\"Hello \\\"Dabao\\\" \u{e9}\"]");
+        let id = Sha256::digest(note.as_bytes()).to_vec();
+
+        // the words go on the screen before the touch, and the note is signed
+        let before = boards[0].finger.asked;
+        boards[0].finger.screen.clear();
+        boards[0].shown = note.clone().into_bytes();
+        boards[0].ok(S1, &id, &[]);
+        assert_eq!(boards[0].finger.asked, before + 1);
+        assert_eq!(note_text(note.as_bytes(), &group[1..]).unwrap(), "Hello \"Dabao\" ?");
+        assert_eq!(boards[0].finger.screen[..4], ["POST PUBLIC NOTE", "Nostr, share 1", "Hello \"Dabao\" ?", "Approve"]);
+
+        // other words than the ones signed: refused before any touch
+        let asked = boards[0].finger.asked;
+        boards[0].shown = note.replace("Hello", "Howdy").into_bytes();
+        let r = boards[0].ask(S1, None, None, &id, &[]);
+        assert_ne!(r.status, 0);
+        assert!(r.text.contains("not what would be signed"), "{}", r.text);
+        assert_eq!(boards[0].finger.asked, asked);
+
+        // a note of another account, a note with tags, a quote that ends the words early: not shown, not signed
+        let other = note.replace(&account, &"ab".repeat(32));
+        let tagged = note.replace(",1,[],", ",1,[[\"p\",\"x\"]],");
+        let early = format!("[0,\"{account}\",1765281434,1,[],\"a\",\"b\"]");
+        for bad in [other, tagged, early] {
+            boards[0].shown = bad.clone().into_bytes();
+            let r = boards[0].ask(S1, None, None, &Sha256::digest(bad.as_bytes()), &[]);
+            assert_ne!(r.status, 0, "{bad}");
+            assert_eq!(boards[0].finger.asked, asked, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_long_note_is_cut_and_says_so() {
+        let lines = note_lines(&"x".repeat(200), 2, "Touch pad to approve");
+        assert_eq!(lines.len(), ROWS);
+        assert!(lines.iter().all(|(_, t)| t.chars().count() <= COLS));
+        assert_eq!(lines[ROWS - 2].1, "...of 200 letters");
+        let short = sign_lines(b"hello dabao", 1, "Touch pad to approve");
+        assert_eq!(short.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["SIGN WITH SHARE 1", "hello dabao", "Touch pad to approve"]);
+        assert!(sign_lines(&[7u8; 32], 1, "Touch pad to approve").len() <= ROWS);
     }
 
     #[test]

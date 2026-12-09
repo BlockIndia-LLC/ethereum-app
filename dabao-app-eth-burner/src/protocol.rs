@@ -32,6 +32,9 @@ const KEY_TOTAL: u64 = 4;
 const KEY_TAPROOT: u64 = 5;
 /// In a reply: a list of byte strings, one per other party.
 const KEY_PARTS_OUT: u64 = 9;
+/// With sign step 1: what the message is the SHA-256 of, for a board that
+/// shows what it signs. A board without a screen ignores it.
+const KEY_SHOWN: u64 = 10;
 
 const CMD_GET_ADDRESS: u64 = 1;
 const CMD_GET_VERSION: u64 = 2;
@@ -89,6 +92,8 @@ pub struct MpcRequest {
     pub taproot: bool,
     pub data: Vec<u8>,
     pub parts: Vec<Vec<u8>>,
+    /// With sign step 1: what `data` is the SHA-256 of, to be shown.
+    pub shown: Vec<u8>,
 }
 
 fn decode_mpc(command: u64, map: &[(Value, Value)]) -> Result<MpcRequest, ErrorCode> {
@@ -119,7 +124,12 @@ fn decode_mpc(command: u64, map: &[(Value, Value)]) -> Result<MpcRequest, ErrorC
         Some(Some(1)) => true,
         Some(_) => return Err(ErrorCode::InvalidRequest),
     };
-    Ok(MpcRequest { command, id, total, taproot, data, parts })
+    let shown = match get(map, KEY_SHOWN) {
+        None => Vec::new(),
+        Some(Value::Bytes(b)) if small(b) => b.clone(),
+        Some(_) => return Err(ErrorCode::InvalidRequest),
+    };
+    Ok(MpcRequest { command, id, total, taproot, data, parts, shown })
 }
 
 /// `length || type || message`.
@@ -346,11 +356,11 @@ mod tests {
         assert_eq!(decode_request(&request(vec![(int(1), int(2))])), Ok(Request::GetVersion));
         assert_eq!(decode_request(&request(vec![(int(1), int(9))])), Err(ErrorCode::Unsupported));
         let r = request(vec![(int(1), int(17)), (int(2), int(2)), (int(4), int(3))]);
-        let want = MpcRequest { command: 17, id: Some(2), total: Some(3), taproot: false, data: vec![], parts: vec![] };
+        let want = MpcRequest { command: 17, id: Some(2), total: Some(3), taproot: false, data: vec![], parts: vec![], shown: vec![] };
         assert_eq!(decode_request(&r), Ok(Request::Mpc(want)));
         let parts = Value::Array(vec![Value::Bytes(vec![1]), Value::Bytes(vec![2, 3])]);
         let r = request(vec![(int(1), int(23)), (int(2), Value::Bytes(vec![9])), (int(3), parts), (int(5), int(1))]);
-        let want = MpcRequest { command: 23, id: None, total: None, taproot: true, data: vec![9], parts: vec![vec![1], vec![2, 3]] };
+        let want = MpcRequest { command: 23, id: None, total: None, taproot: true, data: vec![9], parts: vec![vec![1], vec![2, 3]], shown: vec![] };
         assert_eq!(decode_request(&r), Ok(Request::Mpc(want)));
         let r = request(vec![(int(1), int(20)), (int(2), Value::Bytes(vec![0; MAX_MPC_DATA + 1]))]);
         assert_eq!(decode_request(&r), Err(ErrorCode::InvalidRequest));

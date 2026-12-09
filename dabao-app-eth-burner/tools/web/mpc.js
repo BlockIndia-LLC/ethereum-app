@@ -61,12 +61,12 @@ export function cborDecode(b, i = 0) {
 
 // The custom-CBOR request {1: command, 2: party number or bytes, 3: [bytes], 4: number of parties,
 // 5: 1 to sign for the key's Taproot output key}.
-function request(command, { id, data, parts, total, taproot } = {}) {
+function request(command, { id, data, parts, total, taproot, shown } = {}) {
   const m = new Map([[1, command]]);
   if (id !== undefined) m.set(2, id); else if (data) m.set(2, data);
   if (parts) m.set(3, parts);
   if (total) m.set(4, total);
-  if (taproot) m.set(5, 1);
+  if (shown) m.set(10, shown);                  // what `data` is the SHA-256 of, for a board with a display
   return Uint8Array.from(cborEncode(m));
 }
 
@@ -244,9 +244,12 @@ export async function sign(a, b, message, turn = () => {}, taproot = false, abou
   if (pair[0].kind === "remote") throw new Error("one of the two signers must be at this computer");
   if (pair[0].share === pair[1].share) throw new Error(`both are share ${pair[0].share}: that is one share twice, and a signature needs two different shares`);
   const far = pair[1].kind === "remote";
+  // A board with a display (firmware 0.11.0) is given the note's own words: it works the message out
+  // again from them and shows the words, not a fingerprint. Other parties ignore this.
+  const shown = about?.nostr ? utf8(JSON.stringify([0, hex(pair[0].key.subarray(1)), about.nostr.created_at, 1, [], about.nostr.content])) : undefined;
   for (const p of pair) {
     await turn(p, "approve signing");
-    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message }), TOUCH_MS, about)).get(8)));
+    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message, shown }), TOUCH_MS, about)).get(8)));
   }
   await turn(null);
   // the public arithmetic stays here when the other party is far away
