@@ -468,7 +468,8 @@ impl Mpc {
                 let (key, _) = stored(slots)?;
                 self.signing = None;
                 let share = key.identifier().serialize().last().copied().unwrap_or(0);
-                touch(confirm, "sign with this board's share", &sign_lines(&req.data, share, confirm.prompt()))?;
+                let lines = sign_lines(&req.data, share, confirm.prompt());
+                touch(confirm, "sign with this board's share", &lines)?;
                 status(confirm, "APPROVED", GREEN, "Waiting for the     other signer");
                 let (nonces, commitments) = frost::round1::commit(key.signing_share(), &mut OsRng);
                 self.signing = Some((req.data.clone(), nonces));
