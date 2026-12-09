@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space wss://nos.lol wss://relay.primal.net; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space https://blockstream.info wss://nos.lol wss://relay.primal.net; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seedless Remote MPC signer for Dabao: one key, three shares, any two sign</title>
 <meta name="description" content="Split one signing key between Dabao boards and this browser. Any two sign together; the whole key never exists anywhere.">
@@ -36,6 +36,7 @@
     <div id="parties" class="parties"></div>
     <button id="b-add">Add a Dabao board</button>
     <button id="b-refresh" class="quiet">Read again</button>
+    <p id="add-msg" class="bad" hidden></p>
     <p id="agree" class="note"></p>
     <p class="note">A board needs the <a href="#firmware">Seedless Remote MPC signer firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it. Boards look alike: the share number is what tells them apart, so a sticker with its share number on each board helps.</p>
   </section>
@@ -119,7 +120,7 @@
     <button id="b-btc-check" class="quiet">Check for coins</button>
     <button id="b-btc-send">Sign and send a test transaction</button>
     <div id="btc-out" class="out"></div>
-    <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space; it learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
+    <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space, or to blockstream.info if that one can't be reached; the service learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
   </section>
 
   <section id="note">

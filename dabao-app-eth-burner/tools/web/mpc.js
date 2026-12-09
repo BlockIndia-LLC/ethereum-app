@@ -61,12 +61,13 @@ export function cborDecode(b, i = 0) {
 
 // The custom-CBOR request {1: command, 2: party number or bytes, 3: [bytes], 4: number of parties,
 // 5: 1 to sign for the key's Taproot output key}.
-function request(command, { id, data, parts, total, taproot } = {}) {
+function request(command, { id, data, parts, total, taproot, shown } = {}) {
   const m = new Map([[1, command]]);
   if (id !== undefined) m.set(2, id); else if (data) m.set(2, data);
   if (parts) m.set(3, parts);
   if (total) m.set(4, total);
   if (taproot) m.set(5, 1);
+  if (shown) m.set(10, shown);                  // what `data` is made from, for a board with a display
   return Uint8Array.from(cborEncode(m));
 }
 
@@ -244,9 +245,21 @@ export async function sign(a, b, message, turn = () => {}, taproot = false, abou
   if (pair[0].kind === "remote") throw new Error("one of the two signers must be at this computer");
   if (pair[0].share === pair[1].share) throw new Error(`both are share ${pair[0].share}: that is one share twice, and a signature needs two different shares`);
   const far = pair[1].kind === "remote";
+  // A board with a display (firmware 0.11.0) is given what the message is made from: it works the
+  // message out again and shows the words or the payment, not a fingerprint. Other parties ignore this.
+  // For a Nostr note that is the note's own words.
+  // For a Bitcoin payment the board is given the transaction and the coins it spends, and shows the
+  // amounts, where they go and the fee.
+  let shown;
+  if (about?.nostr) shown = utf8(JSON.stringify([0, hex(pair[0].key.subarray(1)), about.nostr.created_at, 1, [], about.nostr.content]));
+  else if (about?.btc && about.btc.spent.every(c => c.script.length < 2 * 0xfd)) {
+    const u64 = v => { v = BigInt(v); const o = []; for (let i = 0; i < 8; i++) { o.push(Number(v & 255n)); v >>= 8n; } return o; };
+    shown = Uint8Array.from([...utf8("btc1"), about.btc.index, ...unhex(about.btc.tx),
+      ...about.btc.spent.flatMap(c => [...u64(c.value), c.script.length / 2, ...unhex(c.script)])]);
+  }
   for (const p of pair) {
     await turn(p, "approve signing");
-    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message }), TOUCH_MS, about)).get(8)));
+    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message, shown }), TOUCH_MS, about)).get(8)));
   }
   await turn(null);
   // the public arithmetic stays here when the other party is far away
@@ -470,7 +483,14 @@ function claim() {
 
 async function attach(device) {
   if (boards.some(b => b.device === device)) return;
-  if (!(await claim())) { log("another tab holds the board: close it, then add the board again"); return; }
+  const msg = $("add-msg");
+  if (!(await claim())) {
+    msg.textContent = "Another tab of this browser is using the boards. Close the other tabs that show this page or the Workbench, then reload this page.";
+    msg.hidden = false;
+    log("another tab holds the board: close it, then add the board again");
+    return;
+  }
+  msg.hidden = true;
   if (!device.opened) await device.open();
   const used = new Set(boards.map(b => b.name));
   const name = ["Board A", "Board B", "Board C"].find(n => !used.has(n)) ?? `Board ${boards.length + 1}`;
@@ -899,7 +919,37 @@ function renderFar() {
 }
 
 // ---------------------------------------------------------------- Bitcoin test network
-const API = () => `https://mempool.space/${$("net").value}`;
+// Two public services with the same interface (Esplora). The second is tried when the first can't be
+// reached at all; an answer, even "no", is never second-guessed with the other one.
+const SERVICES = [
+  { name: "mempool.space", nets: ["signet", "testnet4"] },
+  { name: "blockstream.info", nets: ["signet"] },
+];
+let service = SERVICES[0];
+const API = () => `https://${service.name}/${$("net").value}`;
+async function reach(path, options) {
+  const net = $("net").value, order = [service, ...SERVICES.filter(s => s !== service)].filter(s => s.nets.includes(net));
+  let last;
+  for (const s of order) {
+    try {
+      const r = await fetch(`https://${s.name}/${net}${path}`, { ...options, signal: AbortSignal.timeout(10000) });
+      if (s !== service) log(`bitcoin: ${service.name} could not be reached; using ${s.name}`);
+      service = s;
+      return r;
+    } catch (e) { last = e; }
+  }
+  throw new Error(`could not reach ${order.map(s => s.name).join(" or ")} (${last?.message ?? "no service for this network"}). Check this computer's internet connection`);
+}
+// Satoshi per virtual byte: what the service suggests plus one, kept between 2 and 25 (a test
+// network's own estimates can be absurd).
+async function feeRate() {
+  let rate = 1;
+  try {
+    if (service.name === "mempool.space") rate = Number((await (await reach("/api/v1/fees/recommended")).json()).fastestFee);
+    else { const e = await (await reach("/api/fee-estimates")).json(); rate = Number(e["6"] ?? e["4"] ?? e["2"]); }
+  } catch (e) { log(`bitcoin: no fee estimate (${e.message}); using the lowest`); }
+  return BigInt(Math.min(25, Math.max(2, Math.ceil(rate || 1) + 1)));
+}
 const DUST = 546n;
 let btc = null;                                 // { xonly, q, address } of the key the holders agree on
 
@@ -924,8 +974,8 @@ async function renderBitcoin() {
 }
 
 async function coins() {
-  const r = await fetch(`${API()}/api/address/${btc.address}/utxo`);
-  if (!r.ok) throw new Error(`mempool.space answered ${r.status}`);
+  const r = await reach(`/api/address/${btc.address}/utxo`);
+  if (!r.ok) throw new Error(`${service.name} answered ${r.status}`);
   const list = (await r.json()).map(u => ({ txid: u.txid, vout: u.vout, value: BigInt(u.value), confirmed: !!u.status?.confirmed }));
   const total = list.reduce((a, u) => a + u.value, 0n);
   $("btc-coins").textContent = list.length ? `${total} satoshi in ${list.length} coin${list.length > 1 ? "s" : ""}` : "none yet";
@@ -943,8 +993,7 @@ async function sendBitcoin() {
     const list = await coins();
     if (!list.length) throw new Error("this address has no coins yet: get some from the faucet, wait a few seconds and try again");
     const coin = list.reduce((a, u) => (u.value > a.value ? u : a));
-    const fees = await (await fetch(`${API()}/api/v1/fees/recommended`)).json();
-    const rate = BigInt(Math.max(2, Math.ceil(Number(fees.fastestFee) || 1) + 1));     // satoshi per virtual byte
+    const rate = await feeRate();
     const script = p2trScript(btc.q);
     const tx = {
       version: 2, locktime: 0,
@@ -965,7 +1014,7 @@ async function sendBitcoin() {
     if (viaFar) { flowSet(3, "done"); flowSet(4, "done"); }
     tx.inputs[0].witness = [signature];
     const id = await txid(tx);
-    const sent = await fetch(`${API()}/api/tx`, { method: "POST", body: hex(serialize(tx)) });
+    const sent = await reach("/api/tx", { method: "POST", body: hex(serialize(tx)) });
     const reply = (await sent.text()).trim();
     if (!sent.ok) throw new Error(`the network refused the transaction: ${reply}`);
     if (reply !== id) throw new Error(`the network reports another transaction id (${reply}) than this page computed (${id})`);
