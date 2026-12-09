@@ -66,7 +66,8 @@ function request(command, { id, data, parts, total, taproot, shown } = {}) {
   if (id !== undefined) m.set(2, id); else if (data) m.set(2, data);
   if (parts) m.set(3, parts);
   if (total) m.set(4, total);
-  if (shown) m.set(10, shown);                  // what `data` is the SHA-256 of, for a board with a display
+  if (taproot) m.set(5, 1);
+  if (shown) m.set(10, shown);                  // what `data` is made from, for a board with a display
   return Uint8Array.from(cborEncode(m));
 }
 
