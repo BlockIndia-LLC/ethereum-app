@@ -193,6 +193,7 @@ touched, with its key out of reach of the part that faces the computer (see the 
 | 4 | **A Bitcoin address.** [`ef434bf`](https://github.com/BlockIndia-LLC/ethereum-app/commit/ef434bfdfbc5791dbcc4d1c09a006692ea47d7a4), Dec 5 | The Signet transaction above: the network checked the signature | Everyone who signs had to be at one computer |
 | 5 | **A signer in another place**, over public Nostr relays. [`37c336e`](https://github.com/BlockIndia-LLC/ethereum-app/commit/37c336ef18ec763eea0d75a33cdce8f8f99a0d32), Dec 7 | Two boards in two browsers, talking only through the relays, signed a text; the invited side read the request and approved it first | Tried on one PC only, not yet from two networks. Key creation still needs everyone at one computer |
 | 6 | **The same key as a Nostr account**: two shares sign a public note. Dec 9 | The two boards signed a note, a touch on each, and both relays took it: [`22f1cfd0…`](https://njump.me/note1ytcul58ycnc0jrj96mu36tt6y5kddz2nqyrkre28ksu0jh8umfwq6j5qqh). Read back from a relay, its id and signature check | One key used two ways: the account and the Bitcoin address can be linked, and the same shares control both |
+| 7 | **The board shows what it signs**, on a small display, before the touch. Branch [`mpc-screen`](https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-screen), firmware 0.11.0, Dec 9 | On the board with the display: a text, a Nostr note and a Signet payment each read on the display, then signed with the other board. The payment: [`3682f1d1…`](https://blockstream.info/signet/tx/3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696) | One display between two boards: the other board still signs unseen. Refusals are tested in code, not yet on the board |
 
 Between steps 4 and 5 the page went public (Dec 6): it is served from
 <https://dabao.blocksindia.com/mpc.html>, the firmware has a release, and the page checks a download
@@ -290,7 +291,8 @@ with its own small BIP-340 verifier, which shares no code with the signing parti
 * **Sign with two shares**, any two.
 * **Prove it on Bitcoin's test network** (Signet or Testnet4): the page shows the key's Taproot address,
   looks up its coins, builds a transaction that sends them back to the same address with a short note,
-  has two shares sign it, and sends it. It talks to mempool.space for the coins and the sending, which
+  has two shares sign it, and sends it. It talks to mempool.space for the coins and the sending (or to blockstream.info, if
+  mempool.space can't be reached), which
   learns the address and the transaction, both public anyway.
 * **Try it without boards**: three parties in the page.
 * **A signer in another place** (see below).
@@ -341,6 +343,36 @@ Taproot tweak, so a signature for a note is no signature for the address, and th
 But the address can be worked out from the account by anyone, and the same shares control both. A
 separate split key for identity needs a second key slot on the boards; that is the next step.
 
+### What the board shows
+
+Firmware 0.11.0, built with the `screen` feature, puts every request on a Waveshare Pico-LCD-1.3
+(240x240, driven by one BIO core; wiring and limits of the display itself are in `src/screen.rs`)
+before the touch pad is watched. If the request can't be put on the display, the board does not ask
+for a touch.
+
+What is shown is worked out by the board, not taken from the computer:
+
+| Asked to sign | What the computer sends as well | What the board does | On the display |
+|---|---|---|---|
+| A text | nothing more | signs the text itself | the text; a long one is cut, and says so |
+| A Nostr note | the note as Nostr hashes it | hashes it, and refuses if that is not the message; reads only a plain note (kind 1, no tags) of its own key | `POST PUBLIC NOTE` and the note's words |
+| A Bitcoin payment | the transaction and the coins it spends | works out the BIP-341 message, and refuses if that is not the message | `SEND TEST BITCOIN`, each output (an address in full, or "back here" for the key's own address, or the note), and the fee |
+| Anything else | nothing more | signs it | the 32 bytes themselves, or the SHA-256 of a longer message |
+| A new key share | | | that it replaces the share, and the setup check |
+
+A payment that does not fit the ten lines, or has an output the board can't name, is refused whole
+and not shown in part. Addresses are always written in the test networks' form (`tb1...`): the
+message a Bitcoin signature is for does not say which network it is.
+
+The request field for this is key 10 of sign step 1. A board without the display, an older board and
+the browser's party ignore it, so a board on 0.11.0 signs with a board on 0.10.0.
+
+```sh
+cargo build --release --target riscv32imac-unknown-xous-elf --features board-dabao,bao1x,mpc-only,screen
+```
+
+The two programs are 750,336 bytes of the 892,928 a Dabao has for them.
+
 ### Tested
 
 On two Dabao boards, from a Windows PC:
@@ -363,6 +395,16 @@ On two Dabao boards, from a Windows PC:
   `npub1zyxsfdhpwfyt5zuumpsg6ztren6g95nvtcg8f53yze9q7xdw75vqeuk4qx`. It says "Signed by 2 of 3
   shares of a key that never existed in one place. Dabao, Seedless Remote MPC signer."
   [Read it](https://njump.me/note1ytcul58ycnc0jrj96mu36tt6y5kddz2nqyrkre28ksu0jh8umfwq6j5qqh).
+* The display (Dec 9), on one board with firmware 0.11.0 and the display, signing with the other board
+  on 0.10.0. The share was still there after the new firmware was installed. A text was read on the
+  display and signed; the signature checks. A Nostr note's words were read and the note posted:
+  `d7de147a604c40ca8adcb43e2b9f3df8c7651935102e829a27d109b234089557`. A Signet payment was read
+  (the note, 8,037 sat back to the same address, fee 1,963 sat of a 10,000 sat coin) and the network
+  accepted it:
+  [`3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696`](https://blockstream.info/signet/tx/3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696).
+  Not tried on the board: a request left to time out, and the refusals (other words than the ones
+  signed, a payment that does not fit); those run in the unit tests. A payment to another address
+  has only been laid out in the unit tests: the page does not make one.
 
 Without boards:
 
@@ -373,9 +415,11 @@ Without boards:
 
 ### Limits
 
-* **The board cannot show what it signs.** A touch approves a message unseen; for Bitcoin that message
-  is a hash. A compromised computer could ask for a different one. The display build is what fixes
-  this, and it is not combined with this one yet.
+* **A board without a display cannot show what it signs.** A touch approves a message unseen; for
+  Bitcoin that message is a hash. A compromised computer could ask for a different one. Firmware 0.11.0
+  with a display fixes this for the board that has one (see "What the board shows"); with one display
+  between two boards, the other still signs unseen. The display cannot answer, so a display that is
+  unplugged or miswired goes unnoticed: it is something to read before touching, not a lock.
 * **A lost share cannot be replaced.** A 2-of-3 key keeps working with one share lost, but there is no
   way yet to make a new third share. Lose two and the key is gone.
 * **The browser's share is the weak one**, as said above. In a real setup the third share would be on a
