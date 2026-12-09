@@ -470,7 +470,14 @@ function claim() {
 
 async function attach(device) {
   if (boards.some(b => b.device === device)) return;
-  if (!(await claim())) { log("another tab holds the board: close it, then add the board again"); return; }
+  const msg = $("add-msg");
+  if (!(await claim())) {
+    msg.textContent = "Another tab of this browser is using the boards. Close the other tabs that show this page or the Workbench, then reload this page.";
+    msg.hidden = false;
+    log("another tab holds the board: close it, then add the board again");
+    return;
+  }
+  msg.hidden = true;
   if (!device.opened) await device.open();
   const used = new Set(boards.map(b => b.name));
   const name = ["Board A", "Board B", "Board C"].find(n => !used.has(n)) ?? `Board ${boards.length + 1}`;
