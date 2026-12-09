@@ -918,7 +918,37 @@ function renderFar() {
 }
 
 // ---------------------------------------------------------------- Bitcoin test network
-const API = () => `https://mempool.space/${$("net").value}`;
+// Two public services with the same interface (Esplora). The second is tried when the first can't be
+// reached at all; an answer, even "no", is never second-guessed with the other one.
+const SERVICES = [
+  { name: "mempool.space", nets: ["signet", "testnet4"] },
+  { name: "blockstream.info", nets: ["signet"] },
+];
+let service = SERVICES[0];
+const API = () => `https://${service.name}/${$("net").value}`;
+async function reach(path, options) {
+  const net = $("net").value, order = [service, ...SERVICES.filter(s => s !== service)].filter(s => s.nets.includes(net));
+  let last;
+  for (const s of order) {
+    try {
+      const r = await fetch(`https://${s.name}/${net}${path}`, { ...options, signal: AbortSignal.timeout(10000) });
+      if (s !== service) log(`bitcoin: ${service.name} could not be reached; using ${s.name}`);
+      service = s;
+      return r;
+    } catch (e) { last = e; }
+  }
+  throw new Error(`could not reach ${order.map(s => s.name).join(" or ")} (${last?.message ?? "no service for this network"}). Check this computer's internet connection`);
+}
+// Satoshi per virtual byte: what the service suggests plus one, kept between 2 and 25 (a test
+// network's own estimates can be absurd).
+async function feeRate() {
+  let rate = 1;
+  try {
+    if (service.name === "mempool.space") rate = Number((await (await reach("/api/v1/fees/recommended")).json()).fastestFee);
+    else { const e = await (await reach("/api/fee-estimates")).json(); rate = Number(e["6"] ?? e["4"] ?? e["2"]); }
+  } catch (e) { log(`bitcoin: no fee estimate (${e.message}); using the lowest`); }
+  return BigInt(Math.min(25, Math.max(2, Math.ceil(rate || 1) + 1)));
+}
 const DUST = 546n;
 let btc = null;                                 // { xonly, q, address } of the key the holders agree on
 
@@ -943,8 +973,8 @@ async function renderBitcoin() {
 }
 
 async function coins() {
-  const r = await fetch(`${API()}/api/address/${btc.address}/utxo`);
-  if (!r.ok) throw new Error(`mempool.space answered ${r.status}`);
+  const r = await reach(`/api/address/${btc.address}/utxo`);
+  if (!r.ok) throw new Error(`${service.name} answered ${r.status}`);
   const list = (await r.json()).map(u => ({ txid: u.txid, vout: u.vout, value: BigInt(u.value), confirmed: !!u.status?.confirmed }));
   const total = list.reduce((a, u) => a + u.value, 0n);
   $("btc-coins").textContent = list.length ? `${total} satoshi in ${list.length} coin${list.length > 1 ? "s" : ""}` : "none yet";
@@ -962,8 +992,7 @@ async function sendBitcoin() {
     const list = await coins();
     if (!list.length) throw new Error("this address has no coins yet: get some from the faucet, wait a few seconds and try again");
     const coin = list.reduce((a, u) => (u.value > a.value ? u : a));
-    const fees = await (await fetch(`${API()}/api/v1/fees/recommended`)).json();
-    const rate = BigInt(Math.max(2, Math.ceil(Number(fees.fastestFee) || 1) + 1));     // satoshi per virtual byte
+    const rate = await feeRate();
     const script = p2trScript(btc.q);
     const tx = {
       version: 2, locktime: 0,
@@ -984,7 +1013,7 @@ async function sendBitcoin() {
     if (viaFar) { flowSet(3, "done"); flowSet(4, "done"); }
     tx.inputs[0].witness = [signature];
     const id = await txid(tx);
-    const sent = await fetch(`${API()}/api/tx`, { method: "POST", body: hex(serialize(tx)) });
+    const sent = await reach("/api/tx", { method: "POST", body: hex(serialize(tx)) });
     const reply = (await sent.text()).trim();
     if (!sent.ok) throw new Error(`the network refused the transaction: ${reply}`);
     if (reply !== id) throw new Error(`the network reports another transaction id (${reply}) than this page computed (${id})`);

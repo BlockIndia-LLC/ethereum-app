@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space wss://nos.lol wss://relay.primal.net; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' https://mempool.space https://blockstream.info wss://nos.lol wss://relay.primal.net; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seedless Remote MPC signer for Dabao: one key, three shares, any two sign</title>
 <meta name="description" content="Split one signing key between Dabao boards and this browser. Any two sign together; the whole key never exists anywhere.">
@@ -120,7 +120,7 @@
     <button id="b-btc-check" class="quiet">Check for coins</button>
     <button id="b-btc-send">Sign and send a test transaction</button>
     <div id="btc-out" class="out"></div>
-    <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space; it learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
+    <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space, or to blockstream.info if that one can't be reached; the service learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
   </section>
 
   <section id="note">
