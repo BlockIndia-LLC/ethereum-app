@@ -302,9 +302,28 @@ const here = () => [...boards, ...(page ? [page] : [])];
 const everyone = () => [...here(), ...(far?.peer ? [far.peer] : [])];
 
 // What a party is called on the page: whose it is and which share, the same words in both windows.
+// A board can't say which one it is, so the person picks a colour for it once. The page remembers
+// the colour by what the board holds (the key's setup check and its share number), in this browser.
+const COLOURS = ["Black", "Green", "Blue", "Red", "White"];
+const NICK_KEY = "dabao-mpc-board-names";
+const nicks = () => { try { return JSON.parse(localStorage.getItem(NICK_KEY) ?? "{}"); } catch (e) { return {}; } };
+const nickId = p => (p.share && p.check ? `${p.check}:${p.share}` : null);
+function nick(p) {
+  if (p.kind !== "board") return "";
+  if (p.nick === undefined && nickId(p)) p.nick = nicks()[nickId(p)] ?? undefined;
+  return COLOURS.includes(p.nick) ? p.nick : "";
+}
+function setNick(p, colour) {
+  p.nick = colour;
+  if (!nickId(p)) return;
+  const all = nicks();
+  if (colour) all[nickId(p)] = colour; else delete all[nickId(p)];
+  try { localStorage.setItem(NICK_KEY, JSON.stringify(all)); } catch (e) { /* private window: kept until reload */ }
+}
+
 function label(p) {
-  if (!p.share) return p.kind === "remote" ? "Their signer" : p.name;
-  if (p.kind === "board") return `Your board (share ${p.share})`;
+  if (!p.share) return p.kind === "remote" ? "Their signer" : nick(p) ? `Board ${nick(p)}` : p.name;
+  if (p.kind === "board") return `${nick(p) ? "Board " + nick(p) : "Your board"} (share ${p.share})`;
   if (p.kind === "page") return `This browser (share ${p.share})`;
   return `${p.remoteKind === "page" ? "Their browser" : "Their board"} (share ${p.share})`;
 }
@@ -367,6 +386,14 @@ function render() {
     if (p.key) { row("Shared key", hex(p.key), true); row("Setup check", p.check, true); }
     card.append(dl);
     if (p.kind === "board") {
+      if (p.nick && nickId(p) && nicks()[nickId(p)] !== p.nick) setNick(p, p.nick);   // a new key: keep the colour
+      const pick = el("select", "small");
+      pick.title = "Which board is this? Unplug the other one if you are not sure.";
+      for (const c of ["", ...COLOURS]) { const o = el("option", "", c ? `Board ${c}` : "Colour of this board…"); o.value = c; pick.append(o); }
+      pick.value = nick(p);
+      pick.disabled = busy;
+      pick.onchange = () => { setNick(p, pick.value); render(); };
+      card.append(pick);
       const drop = el("button", "quiet small", "Remove from this window");
       drop.disabled = busy;
       drop.onclick = guard(() => detach(p));
