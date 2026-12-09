@@ -1073,10 +1073,19 @@ async function runDemo() {
 // its slot by content, whatever it is called. A file of another project, or an unknown one, is
 // listed underneath and never fills a slot.
 const LOADER = "395fabaad8d83f76bf9c98c11da07a3bdff8529fc685265268560d61e6758fd7";
-export const FIRMWARE = { label: "Seedless Remote MPC signer 0.10.0", files: {
-  "loader.uf2": LOADER,
-  "xous.uf2": "a39587fb905dbcacf3a061698b9d668bf057f16cc5cec7d81f5c4fab8c5d4b2f",
-  "apps.uf2": "ae6d6765665bd5eda54b4b33fee7834a20a682c7dae5964a6685a391cec021ac" } };
+// Two builds are published: one for a board with a display wired to it, one for a board without.
+// The check takes the files of either, and never a mix of the two.
+export const BUILDS = [
+  { label: "Seedless Remote MPC signer 0.11.0 (for a board with a display)", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "c12f1c40035278db9902dc15e250f43623ac316f1d150889018da41176805cef",
+    "apps.uf2": "7c14a65c531036781536bfcf13e4734c7365afeaea58de39fa9ef449a13ba79c" } },
+  { label: "Seedless Remote MPC signer 0.10.0 (for a board without a display)", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "a39587fb905dbcacf3a061698b9d668bf057f16cc5cec7d81f5c4fab8c5d4b2f",
+    "apps.uf2": "ae6d6765665bd5eda54b4b33fee7834a20a682c7dae5964a6685a391cec021ac" } },
+];
+export const FIRMWARE = BUILDS[0];
 // Files of the other projects' releases, only to say "wrong project" instead of "unknown file".
 const OTHER_FIRMWARE = {
   "860561c3bc44087abd05f74daa8281c7286e31034d338bc0365a87ddb8816c32": "touch-to-confirm signer 0.5.0",
@@ -1092,6 +1101,7 @@ const OTHER_FIRMWARE = {
 const ORDER = ["loader.uf2", "xous.uf2", "apps.uf2"];
 
 function fwDraw(box) {
+  const build = BUILDS[box.fw.build ?? 0], known = box.fw.build !== undefined;
   const slots = box.querySelector(".slots");
   slots.textContent = "";
   ORDER.forEach((name, i) => {
@@ -1099,8 +1109,8 @@ function fwDraw(box) {
     const slot = el("div", `slot${got ? " ok" : ""}`);
     slot.append(el("span", "slot-n", got ? "✓" : String(i + 1)), el("b", "", name),
       el("span", "slot-s", got ? `${got.file} · ${(got.size / 1024).toFixed(0)} KB` : "waiting"),
-      el("span", "slot-h mono", `${FIRMWARE.files[name].slice(0, 12)}…`));
-    slot.title = `Published fingerprint (SHA-256): ${FIRMWARE.files[name]}`;
+      el("span", "slot-h mono", known || name === "loader.uf2" ? `${build.files[name].slice(0, 12)}…` : "either build"));
+    slot.title = known || name === "loader.uf2" ? `Published fingerprint (SHA-256): ${build.files[name]}` : "The published file of either build";
     slots.append(slot);
   });
   const done = ORDER.filter(n => box.fw.slots[n]).length;
@@ -1108,8 +1118,8 @@ function fwDraw(box) {
   box.classList.toggle("ready", done === 3);
   const msg = box.querySelector(".fwmsg");
   msg.textContent = box.fw.busy ? "Reading the files…"
-    : done === 3 ? "All three files are the published ones. Copy them to the BAOCHIP drive in this order: loader, xous, apps."
-    : done ? `${done} of 3 checked. Still needed: ${ORDER.filter(n => !box.fw.slots[n]).join(", ")}.`
+    : done === 3 ? `All three files are the published ones of ${build.label}. Copy them to the BAOCHIP drive in this order: loader, xous, apps.`
+    : done ? `${done} of 3 checked${known ? " (" + build.label + ")" : ""}. Still needed: ${ORDER.filter(n => !box.fw.slots[n]).join(", ")}.`
     : "Waiting for the files.";
   const strays = box.querySelector(".strays");
   strays.textContent = "";
@@ -1125,13 +1135,18 @@ export async function fwAdd(box, files) {
   box.fw.busy = true; box.fw.strays = []; fwDraw(box);
   for (const f of files) {
     const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", await f.arrayBuffer())));
-    const here = ORDER.find(n => FIRMWARE.files[n] === hash);
-    if (here) box.fw.slots[here] = { file: f.name, size: f.size };
-    else box.fw.strays.push(OTHER_FIRMWARE[hash] ? `✗ ${f.name} belongs to the ${OTHER_FIRMWARE[hash]}, not to this project. Don't mix them.`
+    const here = ORDER.find(n => BUILDS.some(b => b.files[n] === hash));
+    const from = here === "loader.uf2" ? box.fw.build : BUILDS.findIndex(b => b.files[here] === hash);
+    if (here && box.fw.build !== undefined && from !== box.fw.build) {
+      box.fw.strays.push(`✗ ${f.name} is the published ${here} of the other build, ${BUILDS[from].label}. Don't mix the two builds: start over with the three files of one.`);
+    } else if (here) {
+      box.fw.slots[here] = { file: f.name, size: f.size };
+      if (from !== undefined) box.fw.build = from;
+    } else box.fw.strays.push(OTHER_FIRMWARE[hash] ? `✗ ${f.name} belongs to the ${OTHER_FIRMWARE[hash]}, not to this project. Don't mix them.`
       : `✗ ${f.name} is not one of the published files (its fingerprint starts ${hash.slice(0, 12)}…). Don't install it.`);
   }
   box.fw.busy = false; fwDraw(box);
-  log(`file check (${FIRMWARE.label}): ${ORDER.filter(n => box.fw.slots[n]).length} of 3 files in place, ${box.fw.strays.length} rejected`);
+  log(`file check (${box.fw.build === undefined ? "either build" : BUILDS[box.fw.build].label}): ${ORDER.filter(n => box.fw.slots[n]).length} of 3 files in place, ${box.fw.strays.length} rejected`);
 }
 
 function fwInit(box) {

@@ -723,6 +723,10 @@ export const FIRMWARE_SETS = {
     "xous.uf2": "dd3ed902007d5a30aede44b98d3859873be050b13c3cf4208a9fd7413a2b929d",
     "apps.uf2": "747746880979939947e72c00399688a5a6b1f74e096ffc2d1c275a471b529f97" } },
   // No box on this page: its check is on mpc.html. Listed so its files are named when dropped here.
+  sharedkey11: { label: "Seedless Remote MPC signer 0.11.0", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "c12f1c40035278db9902dc15e250f43623ac316f1d150889018da41176805cef",
+    "apps.uf2": "7c14a65c531036781536bfcf13e4734c7365afeaea58de39fa9ef449a13ba79c" } },
   sharedkey: { label: "Seedless Remote MPC signer 0.10.0", files: {
     "loader.uf2": LOADER,
     "xous.uf2": "a39587fb905dbcacf3a061698b9d668bf057f16cc5cec7d81f5c4fab8c5d4b2f",
