@@ -122,6 +122,20 @@
     <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space; it learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
   </section>
 
+  <section id="note">
+    <h2>5. Post a public note as this key <span class="tag">Nostr</span></h2>
+    <p>The same split key is also an account on Nostr, an open network for short public posts. A note goes out only when two shares sign it, so nobody holds this account's whole key: not you, and not this page.</p>
+    <dl class="kv">
+      <dt>Account</dt>
+      <dd><code id="nostr-npub">create a key first</code></dd>
+    </dl>
+    <label class="note" for="nostr-text">The note. It is public, and it cannot be taken back.</label>
+    <input type="text" id="nostr-text" value="Signed by 2 of 3 shares of a key that never existed in one place. Dabao, Seedless Remote MPC signer." maxlength="280">
+    <button id="b-nostr">Sign and post the note</button>
+    <div id="nostr-out" class="out"></div>
+    <p class="note">The two parties ticked in step 3 sign. The note goes to the relays nos.lol and relay.primal.net, which learn the account, the note and your network address. This is one key used two ways: the Bitcoin address in step 4 comes from an adjusted form of it, so a signature for one is no use for the other, but anyone can work out that the account and the address belong together, and the same shares control both. A separate key for each is the next step. Use it for test posts only.</p>
+  </section>
+
   <section id="firmware">
     <h2>The Seedless Remote MPC signer firmware <span class="tag">optional</span></h2>
     <p class="note">You do not need this to try the page: the demo below runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files.</p>

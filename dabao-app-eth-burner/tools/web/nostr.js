@@ -34,10 +34,13 @@ export async function schnorrSign(key, message, aux = crypto.getRandomValues(new
   return concat(bytes32(r[0]), bytes32(mod(k + e * key.d, N)));
 }
 
+// The id of an event (NIP-01): the hash its signature is for.
+export const eventId = (pubkey, created_at, kind, tags, content) => sha256(utf8(JSON.stringify([0, pubkey, created_at, kind, tags, content])));
+
 // A signed event (NIP-01).
 export async function makeEvent(key, kind, tags, content, now = Math.floor(Date.now() / 1000)) {
   const pubkey = hex(key.pub);
-  const id = await sha256(utf8(JSON.stringify([0, pubkey, now, kind, tags, content])));
+  const id = await eventId(pubkey, now, kind, tags, content);
   return { id: hex(id), pubkey, created_at: now, kind, tags, content, sig: hex(await schnorrSign(key, id)) };
 }
 
@@ -147,4 +150,58 @@ export class Session {
     this.sockets.clear();
     this.onState();
   }
+}
+
+// ---------------------------------------------------------------- a public note, signed elsewhere
+// For a note the shared key signs (the parties make that signature, not this file): the names Nostr
+// apps show, and giving the finished event to the relays.
+
+// NIP-19 names: bech32 of 32 bytes, "npub" for an account and "note" for a note.
+const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+export function bech32(hrp, bytes) {
+  const data = [];
+  let acc = 0, bits = 0;
+  for (const b of bytes) { acc = (acc << 8) | b; bits += 8; while (bits >= 5) { bits -= 5; data.push((acc >>> bits) & 31); } }
+  if (bits) data.push((acc << (5 - bits)) & 31);
+  const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of [...[...hrp].map(c => c.charCodeAt(0) >>> 5), 0, ...[...hrp].map(c => c.charCodeAt(0) & 31), ...data, 0, 0, 0, 0, 0, 0]) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GEN[i];
+  }
+  chk ^= 1;
+  return hrp + "1" + [...data, ...[0, 1, 2, 3, 4, 5].map(i => (chk >>> (5 * (5 - i))) & 31)].map(d => CHARSET[d]).join("");
+}
+
+// One short conversation with one relay: send `first`, give each reply to `on` until it returns
+// something other than undefined, or time runs out (then null).
+function talk(url, first, on, { WS = globalThis.WebSocket, timeoutMs = 8000 } = {}) {
+  return new Promise(resolve => {
+    let ws, done = false;
+    const end = v => { if (done) return; done = true; clearTimeout(t); try { ws?.close(); } catch (e) { /* closed */ } resolve(v); };
+    const t = setTimeout(() => end(null), timeoutMs);
+    try { ws = new WS(url); } catch (e) { end(null); return; }
+    ws.onopen = () => ws.send(JSON.stringify(first));
+    ws.onmessage = m => { let d; try { d = JSON.parse(m.data); } catch (e) { return; } const v = on(d); if (v !== undefined) end(v); };
+    ws.onerror = () => end(null);
+    ws.onclose = () => end(null);
+  });
+}
+
+// Give a signed event to every relay. For each: { url, ok, why }.
+export function publish(ev, relays = RELAYS, opts) {
+  return Promise.all(relays.map(async url => {
+    const r = await talk(url, ["EVENT", ev], d => (d[0] === "OK" && d[1] === ev.id ? { ok: d[2] === true, why: d[3] ?? "" } : undefined), opts);
+    return { url, ok: !!r?.ok, why: r ? r.why : "no answer" };
+  }));
+}
+
+// Ask the relays for an event by its id; the first copy found, or null.
+export async function fetchEvent(id, relays = RELAYS, opts) {
+  for (const url of relays) {
+    const ev = await talk(url, ["REQ", "f", { ids: [id] }], d => (d[0] === "EVENT" && d[2]?.id === id ? d[2] : d[0] === "EOSE" ? null : undefined), opts);
+    if (ev) return ev;
+  }
+  return null;
 }
