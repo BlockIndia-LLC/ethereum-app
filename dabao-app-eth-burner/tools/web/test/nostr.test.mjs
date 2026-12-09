@@ -2,7 +2,7 @@
 // and (with "live") one encrypted note each way through the public relays.
 // Usage: node nostr.test.mjs [live]
 import { hex, unhex, utf8, bip340Verify } from "../secp.js";
-import { schnorrKey, schnorrSign, makeEvent, newSecret, Session, KIND } from "../nostr.js";
+import { schnorrKey, schnorrSign, makeEvent, newSecret, Session, KIND, RELAYS, eventId, bech32, publish, fetchEvent } from "../nostr.js";
 
 let passed = 0, failed = 0;
 function same(what, got, want) {
@@ -32,7 +32,33 @@ const id = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(JSON.st
 same("event id", ev.id, id);
 same("event signature", String(await bip340Verify(key.pub, unhex(ev.id), unhex(ev.sig))), "true");
 
+// the names Nostr apps show (the two examples in NIP-19)
+same("npub", bech32("npub", unhex("3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d")), "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6");
+same("npub, second", bech32("npub", unhex("7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e")), "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg");
+
 if (process.argv[2] === "live") {
+  // notes other people posted: this file's id and signature check agree with the network's
+  const theirs = await new Promise(resolve => {
+    const got = [], ws = new WebSocket(RELAYS[0]);
+    const end = () => { try { ws.close(); } catch (e) { /* closed */ } resolve(got); };
+    setTimeout(end, 8000);
+    ws.onopen = () => ws.send(JSON.stringify(["REQ", "t", { kinds: [1], limit: 5 }]));
+    ws.onmessage = m => { const d = JSON.parse(m.data); if (d[0] === "EVENT") got.push(d[2]); if (d[0] === "EOSE") end(); };
+    ws.onerror = end;
+  });
+  same("the relay gave some public notes", String(theirs.length > 0), "true");
+  for (const e of theirs) {
+    same("id of a note from the network", hex(await eventId(e.pubkey, e.created_at, e.kind, e.tags, e.content)), e.id);
+    same("its signature", String(await bip340Verify(unhex(e.pubkey), unhex(e.id), unhex(e.sig))), "true");
+  }
+  // a note of our own: posted, then read back
+  const author = schnorrKey();
+  const mine = await makeEvent(author, 1, [], "A test note from the Dabao Seedless Remote MPC signer's test suite.");
+  const took = await publish(mine);
+  console.log("  " + took.map(r => `${r.url} ${r.ok ? "took it" : "refused: " + r.why}`).join("; "));
+  same("a relay took our note", String(took.some(r => r.ok)), "true");
+  await new Promise(r => setTimeout(r, 1000));
+  same("and gives it back", (await fetchEvent(mine.id))?.sig, mine.sig);
   const secret = newSecret();
   const got = { host: [], guest: [] };
   const mk = role => new Session(secret, role, { log: t => console.log(`  [${role}] ${t}`), onNote: n => got[role].push(n) });

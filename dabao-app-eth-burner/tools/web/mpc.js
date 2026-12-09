@@ -10,7 +10,7 @@
 
 import { hex, unhex, utf8, bip340Verify } from "./secp.js";
 import { taprootOutputKey, p2trAddress, p2trScript, noteScript, serialize, parse, txid, vsize, taprootSighash } from "./btc.js";
-import { Session, newSecret } from "./nostr.js";
+import { Session, newSecret, RELAYS, eventId, bech32, publish } from "./nostr.js";
 
 // ---------------------------------------------------------------- constants
 const VID = 0x1d50, PID = 0x6197, USAGE_PAGE = 0xff00, TYPE_CUSTOM = 0x02;
@@ -302,9 +302,28 @@ const here = () => [...boards, ...(page ? [page] : [])];
 const everyone = () => [...here(), ...(far?.peer ? [far.peer] : [])];
 
 // What a party is called on the page: whose it is and which share, the same words in both windows.
+// A board can't say which one it is, so the person picks a colour for it once. The page remembers
+// the colour by what the board holds (the key's setup check and its share number), in this browser.
+const COLOURS = ["Black", "Green", "Blue", "Red", "White"];
+const NICK_KEY = "dabao-mpc-board-names";
+const nicks = () => { try { return JSON.parse(localStorage.getItem(NICK_KEY) ?? "{}"); } catch (e) { return {}; } };
+const nickId = p => (p.share && p.check ? `${p.check}:${p.share}` : null);
+function nick(p) {
+  if (p.kind !== "board") return "";
+  if (p.nick === undefined && nickId(p)) p.nick = nicks()[nickId(p)] ?? undefined;
+  return COLOURS.includes(p.nick) ? p.nick : "";
+}
+function setNick(p, colour) {
+  p.nick = colour;
+  if (!nickId(p)) return;
+  const all = nicks();
+  if (colour) all[nickId(p)] = colour; else delete all[nickId(p)];
+  try { localStorage.setItem(NICK_KEY, JSON.stringify(all)); } catch (e) { /* private window: kept until reload */ }
+}
+
 function label(p) {
-  if (!p.share) return p.kind === "remote" ? "Their signer" : p.name;
-  if (p.kind === "board") return `Your board (share ${p.share})`;
+  if (!p.share) return p.kind === "remote" ? "Their signer" : nick(p) ? `Board ${nick(p)}` : p.name;
+  if (p.kind === "board") return `${nick(p) ? "Board " + nick(p) : "Your board"} (share ${p.share})`;
   if (p.kind === "page") return `This browser (share ${p.share})`;
   return `${p.remoteKind === "page" ? "Their browser" : "Their board"} (share ${p.share})`;
 }
@@ -367,6 +386,14 @@ function render() {
     if (p.key) { row("Shared key", hex(p.key), true); row("Setup check", p.check, true); }
     card.append(dl);
     if (p.kind === "board") {
+      if (p.nick && nickId(p) && nicks()[nickId(p)] !== p.nick) setNick(p, p.nick);   // a new key: keep the colour
+      const pick = el("select", "small");
+      pick.title = "Which board is this? Unplug the other one if you are not sure.";
+      for (const c of ["", ...COLOURS]) { const o = el("option", "", c ? `Board ${c}` : "Colour of this board…"); o.value = c; pick.append(o); }
+      pick.value = nick(p);
+      pick.disabled = busy;
+      pick.onchange = () => { setNick(p, pick.value); render(); };
+      card.append(pick);
       const drop = el("button", "quiet small", "Remove from this window");
       drop.disabled = busy;
       drop.onclick = guard(() => detach(p));
@@ -704,6 +731,13 @@ async function describe(data, about, party) {
     if (hex(utf8(String(about.text))) !== hex(data)) throw new Error("the message shown is not the message to sign");
     return { title: "a text message", taproot: false, lines: [["Message", String(about.text)]] };
   }
+  if (about?.nostr) {
+    // a public note of the shared key: this page works out the note's id again from its words
+    const n = about.nostr, account = party.key.subarray(1), text = String(n.content);
+    if (hex(await eventId(hex(account), Number(n.created_at), 1, [], text)) !== hex(data)) throw new Error("the note shown is not the note to sign");
+    return { title: "a public Nostr note", taproot: false, lines: [["Account", bech32("npub", account)], ["Note", text],
+      ["Dated", new Date(Number(n.created_at) * 1000).toLocaleString()], ["Mind", "public: anyone can read it, and it cannot be taken back"]] };
+  }
   if (about?.btc) {
     const b = about.btc, tx = parse(unhex(b.tx));
     const spent = b.spent.map(s => ({ value: BigInt(s.value), script: unhex(s.script) }));
@@ -885,6 +919,8 @@ async function renderBitcoin() {
   $("btc-faucet").textContent = new URL(faucet).hostname;
   $("b-btc-check").disabled = busy || !btc;
   $("b-btc-send").disabled = busy || !btc;
+  $("nostr-npub").textContent = xonly ? bech32("npub", xonly) : "create a key first";
+  $("b-nostr").disabled = busy || !xonly;
 }
 
 async function coins() {
@@ -940,6 +976,40 @@ async function sendBitcoin() {
     box.append(el("span", "good", `Accepted by the Bitcoin ${$("net").value} network.\nSigned by ${label(pair[0])} and ${label(pair[1])}.\nTransaction: `), link);
     log(`bitcoin ${$("net").value} transaction ${id}`);
   } catch (e) { if (viaFar) flowFail(e.message); out("btc-out", `Not sent: ${e.message}`, "bad"); throw e; }
+}
+
+// ---------------------------------------------------------------- a public note (Nostr)
+// The shared key is also a Nostr account: its x-only public key is the account, and a note is an
+// event whose id two shares sign. Signed for the key itself, not for its Taproot output key, so a
+// signature made here is no signature for the Bitcoin address of step 4, and the other way round.
+async function postNote() {
+  const names = [...$("signers").querySelectorAll("input:checked")].map(i => i.value);
+  const pair = everyone().filter(p => names.includes(p.name));
+  if (pair.length !== 2) { out("nostr-out", "Pick exactly two parties in step 3.", "bad"); return; }
+  if (hex(pair[0].key) !== hex(pair[1].key) || pair[0].check !== pair[1].check) { out("nostr-out", "These two do not hold shares of the same key.", "bad"); return; }
+  const content = $("nostr-text").value.trim();
+  if (!content) { out("nostr-out", "Type a note to post.", "bad"); return; }
+  out("nostr-out", "Working…");
+  const viaFar = pair.some(p => p.kind === "remote");
+  if (viaFar) flowStart(); else if (far) { far.flow = null; renderFlow(); }
+  try {
+    const account = pair[0].key.subarray(1), created_at = Math.floor(Date.now() / 1000);
+    const id = await eventId(hex(account), created_at, 1, [], content);
+    const signature = await sign(pair[0], pair[1], id, turn, false, { nostr: { created_at, content } });
+    if (!(await bip340Verify(account, id, signature))) throw new Error("the signature is not one for this account; nothing was posted");
+    if (viaFar) { flowSet(3, "done"); flowSet(4, "done"); }
+    const ev = { id: hex(id), pubkey: hex(account), created_at, kind: 1, tags: [], content, sig: hex(signature) };
+    out("nostr-out", "Signed. Giving the note to the relays…");
+    const took = await publish(ev, RELAYS);
+    for (const r of took) log(`note: ${r.url.replace("wss://", "")} ${r.ok ? "took it" : "did not take it (" + r.why + ")"}`);
+    if (!took.some(r => r.ok)) throw new Error(`no relay took the note (${took.map(r => r.why).join("; ")})`);
+    const box = $("nostr-out"), where = `https://njump.me/${bech32("note", id)}`;
+    box.textContent = "";
+    const link = el("a", "", where);
+    link.href = where; link.target = "_blank"; link.rel = "noopener";
+    box.append(el("span", "good", `Posted. Signed by ${label(pair[0])} and ${label(pair[1])}; taken by ${took.filter(r => r.ok).map(r => r.url.replace("wss://", "")).join(" and ")}.\nNote id ${hex(id)}\nRead it: `), link);
+    log(`nostr note ${hex(id)} posted as ${bech32("npub", account)}`);
+  } catch (e) { if (viaFar) flowFail(e.message); out("nostr-out", `Not posted: ${e.message}`, "bad"); throw e; }
 }
 
 async function runDemo() {
@@ -1043,6 +1113,7 @@ async function start() {
   $("b-demo").onclick = guard(runDemo);
   $("b-btc-check").onclick = guard(async () => { try { await coins(); out("btc-out", ""); } catch (e) { out("btc-out", `Could not check: ${e.message}`, "bad"); throw e; } });
   $("b-btc-send").onclick = guard(sendBitcoin);
+  $("b-nostr").onclick = guard(postNote);
   $("net").onchange = () => { $("btc-coins").textContent = "not checked yet"; render(); };
   $("b-invite").onclick = () => invite().catch(e => log(`remote: ${e.message}`));
   $("b-hangup").onclick = hangUp;
