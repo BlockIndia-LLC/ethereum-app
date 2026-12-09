@@ -244,9 +244,18 @@ export async function sign(a, b, message, turn = () => {}, taproot = false, abou
   if (pair[0].kind === "remote") throw new Error("one of the two signers must be at this computer");
   if (pair[0].share === pair[1].share) throw new Error(`both are share ${pair[0].share}: that is one share twice, and a signature needs two different shares`);
   const far = pair[1].kind === "remote";
-  // A board with a display (firmware 0.11.0) is given the note's own words: it works the message out
-  // again from them and shows the words, not a fingerprint. Other parties ignore this.
-  const shown = about?.nostr ? utf8(JSON.stringify([0, hex(pair[0].key.subarray(1)), about.nostr.created_at, 1, [], about.nostr.content])) : undefined;
+  // A board with a display (firmware 0.11.0) is given what the message is made from: it works the
+  // message out again and shows the words or the payment, not a fingerprint. Other parties ignore this.
+  // For a Nostr note that is the note's own words.
+  // For a Bitcoin payment the board is given the transaction and the coins it spends, and shows the
+  // amounts, where they go and the fee.
+  let shown;
+  if (about?.nostr) shown = utf8(JSON.stringify([0, hex(pair[0].key.subarray(1)), about.nostr.created_at, 1, [], about.nostr.content]));
+  else if (about?.btc && about.btc.spent.every(c => c.script.length < 2 * 0xfd)) {
+    const u64 = v => { v = BigInt(v); const o = []; for (let i = 0; i < 8; i++) { o.push(Number(v & 255n)); v >>= 8n; } return o; };
+    shown = Uint8Array.from([...utf8("btc1"), about.btc.index, ...unhex(about.btc.tx),
+      ...about.btc.spent.flatMap(c => [...u64(c.value), c.script.length / 2, ...unhex(c.script)])]);
+  }
   for (const p of pair) {
     await turn(p, "approve signing");
     commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message, shown }), TOUCH_MS, about)).get(8)));

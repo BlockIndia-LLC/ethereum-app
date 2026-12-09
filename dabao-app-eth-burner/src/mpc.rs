@@ -298,6 +298,226 @@ fn sign_lines(message: &[u8], share: u8, prompt: &str) -> Vec<ScreenLine> {
     lines
 }
 
+/// A Bitcoin payment, as a board with a screen reads it: the transaction and
+/// the coins it spends, from which the board works out both what to show and
+/// the message to sign (BIP-341: Taproot key path, all inputs and outputs).
+///
+/// `btc1 || input index || transaction without witnesses || for each input:
+/// the amount (8 bytes) and the script of the coin it spends`.
+mod bitcoin {
+    use sha2::{Digest, Sha256};
+
+    const UNREADABLE: &str = "not a Bitcoin payment this board can read";
+
+    pub struct Output {
+        pub value: u64,
+        pub script: Vec<u8>,
+    }
+
+    pub struct Payment {
+        /// The message a signature for input `index` is made for.
+        pub sighash: [u8; 32],
+        pub outputs: Vec<Output>,
+        /// What the inputs hold beyond what the outputs pay.
+        pub fee: u64,
+    }
+
+    struct Reader<'a>(&'a [u8]);
+
+    impl<'a> Reader<'a> {
+        fn take(&mut self, n: usize) -> Result<&'a [u8], &'static str> {
+            if self.0.len() < n {
+                return Err(UNREADABLE);
+            }
+            let (head, rest) = self.0.split_at(n);
+            self.0 = rest;
+            Ok(head)
+        }
+
+        fn u64(&mut self) -> Result<u64, &'static str> {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(self.take(8)?);
+            Ok(u64::from_le_bytes(b))
+        }
+
+        /// A count or a length (Bitcoin's "compact size"), up to two bytes.
+        fn count(&mut self) -> Result<usize, &'static str> {
+            match self.take(1)?[0] {
+                n @ 0..=0xfc => Ok(n as usize),
+                0xfd => {
+                    let b = self.take(2)?;
+                    let n = u16::from_le_bytes([b[0], b[1]]) as usize;
+                    if n < 0xfd { Err(UNREADABLE) } else { Ok(n) }
+                }
+                _ => Err(UNREADABLE),
+            }
+        }
+    }
+
+    fn compact(n: usize) -> Vec<u8> {
+        if n < 0xfd { vec![n as u8] } else { vec![0xfd, n as u8, (n >> 8) as u8] }
+    }
+
+    pub fn read(shown: &[u8]) -> Result<Payment, &'static str> {
+        let mut r = Reader(shown.strip_prefix(b"btc1").ok_or(UNREADABLE)?);
+        let index = r.take(1)?[0] as usize;
+        let version = r.take(4)?;
+        let inputs = r.count()?;
+        if inputs == 0 || inputs > 16 || index >= inputs {
+            return Err(UNREADABLE);
+        }
+        let (mut prevouts, mut sequences) = (Sha256::new(), Sha256::new());
+        for _ in 0..inputs {
+            prevouts.update(r.take(36)?);
+            if r.count()? != 0 {
+                return Err(UNREADABLE); // an input script: not a Taproot key spend
+            }
+            sequences.update(r.take(4)?);
+        }
+        let count = r.count()?;
+        if count == 0 || count > 16 {
+            return Err(UNREADABLE);
+        }
+        let mut all_outputs = Sha256::new();
+        let mut outputs = Vec::new();
+        let mut paid: u64 = 0;
+        for _ in 0..count {
+            let value = r.u64()?;
+            let len = r.count()?;
+            let script = r.take(len)?;
+            all_outputs.update(value.to_le_bytes());
+            all_outputs.update(compact(len));
+            all_outputs.update(script);
+            paid = paid.checked_add(value).ok_or(UNREADABLE)?;
+            outputs.push(Output { value, script: script.to_vec() });
+        }
+        let locktime = r.take(4)?;
+        let (mut amounts, mut scripts) = (Sha256::new(), Sha256::new());
+        let mut spent: u64 = 0;
+        for _ in 0..inputs {
+            let value = r.u64()?;
+            let len = r.count()?;
+            amounts.update(value.to_le_bytes());
+            scripts.update(compact(len));
+            scripts.update(r.take(len)?);
+            spent = spent.checked_add(value).ok_or(UNREADABLE)?;
+        }
+        if !r.0.is_empty() {
+            return Err(UNREADABLE);
+        }
+        let fee = spent.checked_sub(paid).ok_or("the payment pays out more than it spends")?;
+        let tag = Sha256::digest(b"TapSighash");
+        let mut h = Sha256::new();
+        h.update(tag);
+        h.update(tag);
+        h.update([0u8, 0u8]); // epoch; hash type: everything
+        h.update(version);
+        h.update(locktime);
+        h.update(prevouts.finalize());
+        h.update(amounts.finalize());
+        h.update(scripts.finalize());
+        h.update(sequences.finalize());
+        h.update(all_outputs.finalize());
+        h.update([0u8]); // key path, no annex
+        h.update((index as u32).to_le_bytes());
+        Ok(Payment { sighash: h.finalize().into(), outputs, fee })
+    }
+
+    /// The test-network address ("tb1...") a script pays to: witness version 0
+    /// (BIP-173) or 1 (BIP-350). None for any other script.
+    pub fn address(script: &[u8]) -> Option<String> {
+        let (version, program) = match script {
+            [0x00, 0x14, p @ ..] if p.len() == 20 => (0u8, p),
+            [0x00, 0x20, p @ ..] if p.len() == 32 => (0u8, p),
+            [0x51, 0x20, p @ ..] if p.len() == 32 => (1u8, p),
+            _ => return None,
+        };
+        let mut data = vec![version];
+        let (mut acc, mut bits) = (0u32, 0u32);
+        for &b in program {
+            acc = (acc << 8) | b as u32;
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                data.push(((acc >> bits) & 31) as u8);
+            }
+        }
+        if bits > 0 {
+            data.push(((acc << (5 - bits)) & 31) as u8);
+        }
+        const HRP: &[u8] = b"tb";
+        let mut values: Vec<u8> = HRP.iter().map(|c| c >> 5).collect();
+        values.push(0);
+        values.extend(HRP.iter().map(|c| c & 31));
+        values.extend(&data);
+        values.extend([0u8; 6]);
+        let mut chk: u32 = 1;
+        for v in values {
+            let top = chk >> 25;
+            chk = ((chk & 0x1ff_ffff) << 5) ^ v as u32;
+            for (i, g) in [0x3b6a57b2u32, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3].iter().enumerate() {
+                if (top >> i) & 1 == 1 {
+                    chk ^= g;
+                }
+            }
+        }
+        chk ^= if version == 0 { 1 } else { 0x2bc830a3 };
+        const CHARSET: &[u8] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+        let mut out = String::from("tb1");
+        out.extend(data.iter().map(|&d| CHARSET[d as usize] as char));
+        out.extend((0..6).map(|i| CHARSET[((chk >> (5 * (5 - i))) & 31) as usize] as char));
+        Some(out)
+    }
+
+    /// The bytes of a note output (`OP_RETURN` and one push), if this is one.
+    pub fn note(script: &[u8]) -> Option<&[u8]> {
+        match script {
+            [0x6a, len, data @ ..] if *len as usize == data.len() && *len <= 75 => Some(data),
+            [0x6a, 0x4c, len, data @ ..] if *len as usize == data.len() => Some(data),
+            _ => None,
+        }
+    }
+}
+
+/// The screen for a Bitcoin payment: every output, and the fee. A payment that
+/// doesn't fit, or has an output the board can't name, is refused rather than
+/// shown in part. `own` is the script of this key's own address.
+fn payment_lines(p: &bitcoin::Payment, own: &[u8], prompt: &str) -> Result<Vec<ScreenLine>, &'static str> {
+    let mut lines = wrap(YELLOW, "SEND TEST BITCOIN", COLS);
+    for o in &p.outputs {
+        if o.script == own {
+            lines.extend(wrap(WHITE, &format!("{} sat back here", o.value), COLS));
+        } else if let Some(note) = bitcoin::note(&o.script) {
+            if o.value != 0 {
+                return Err("a note output that also holds coins");
+            }
+            let text: String = if note.iter().all(|b| (b' '..=b'~').contains(b)) {
+                format!("Note: {}", String::from_utf8_lossy(note))
+            } else {
+                format!("Note: {} bytes, not text", note.len())
+            };
+            // a note is for reading, not for paying: two lines of it, cut with ".."
+            let all: Vec<char> = text.chars().collect();
+            let cut: String = if all.len() > 2 * COLS {
+                all[..2 * COLS - 2].iter().chain(['.', '.'].iter()).collect()
+            } else {
+                text
+            };
+            lines.extend(wrap(GREY, &cut, COLS));
+        } else {
+            let to = bitcoin::address(&o.script).ok_or("an output this board can't name")?;
+            lines.extend(wrap(WHITE, &format!("{} sat to", o.value), COLS));
+            lines.extend(wrap(CYAN, &to, COLS));
+        }
+    }
+    lines.extend(wrap(ORANGE, &format!("Fee {} sat", p.fee), COLS));
+    lines.extend(wrap(GREEN, prompt, COLS));
+    if lines.len() > ROWS {
+        return Err("the payment does not fit the screen");
+    }
+    Ok(lines)
+}
+
 /// The words of a Nostr note, from what its id is the SHA-256 of (NIP-01):
 /// `[0,"<account>",<time>,1,[],"<content>"]`. Only a plain note (kind 1, no
 /// tags) of this board's own key is read; anything else is an error, so that
@@ -529,8 +749,17 @@ impl Mpc {
                 let share = key.identifier().serialize().last().copied().unwrap_or(0);
                 let lines = if req.shown.is_empty() {
                     sign_lines(&req.data, share, confirm.prompt())
+                } else if req.shown.starts_with(b"btc1") {
+                    // a Bitcoin payment: the board works the message out again from the transaction
+                    let payment = bitcoin::read(&req.shown).map_err(invalid)?;
+                    if payment.sighash[..] != req.data[..] {
+                        return Err(invalid("what would be shown is not what would be signed"));
+                    }
+                    let output = group.tweak::<&[u8]>(None).verifying_key().serialize().map_err(internal("output key"))?;
+                    let own = [&[0x51, 0x20][..], &output[1..]].concat();
+                    payment_lines(&payment, &own, confirm.prompt()).map_err(invalid)?
                 } else {
-                    // the board works the message out again from what it shows
+                    // a Nostr note: the message is the SHA-256 of what is shown
                     if Sha256::digest(&req.shown)[..] != req.data[..] {
                         return Err(invalid("what would be shown is not what would be signed"));
                     }
@@ -871,6 +1100,90 @@ mod tests {
             assert_ne!(r.status, 0, "{bad}");
             assert_eq!(boards[0].finger.asked, asked, "{bad}");
         }
+    }
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// Made with the page's own arithmetic (tools/web/btc.js), which the Bitcoin test network accepted.
+    const PAYMENT: &str = "62746331000200000002b87f8a1490fe9c07ae49ce3c0e7911a3239a5d479c67a6dcc5294adf48cf029b0100000000fdffffff11111111111111111111111111111111111111111111111111111111111111110000000000fdffffff0300000000000000001f6a1d5369676e65642062792032206f66203320446162616f207368617265738813000000000000225120a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c3c38000000000000225120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e8643300000000e225000000000000225120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e864331027000000000000225120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433";
+
+    #[test]
+    fn a_payment_is_read_as_the_page_reads_it() {
+        let mut shown = unhex(PAYMENT);
+        let p = bitcoin::read(&shown).unwrap();
+        assert_eq!(hex(&p.sighash), "c614f4df9721a6b396a707f27e0654e47c42b05ae97c3655897229754c77973c");
+        assert_eq!(p.fee, 9698 + 10000 - 5000 - 14396);
+        shown[4] = 1; // the second input
+        assert_eq!(hex(&bitcoin::read(&shown).unwrap().sighash), "8005f8b54d33779fa73dba7e47ba107fce011116dd9e8d262f253043104b190c");
+        shown[4] = 2;
+        assert!(bitcoin::read(&shown).is_err());
+
+        // the address forms of BIP-350 and BIP-173
+        let own = unhex("5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433");
+        assert_eq!(bitcoin::address(&own).unwrap(), "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c");
+        assert_eq!(
+            bitcoin::address(&unhex("0014751e76e8199196d454941c45d1b3a323f1433bd6")).unwrap(),
+            "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+        );
+        assert!(bitcoin::address(&unhex("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac")).is_none());
+
+        // a note, a payment to someone else and the change: one line too many, so refused whole
+        assert_eq!(payment_lines(&p, &own, "Touch pad to approve").unwrap_err(), "the payment does not fit the screen");
+        let text = |p: &bitcoin::Payment| -> Vec<String> {
+            payment_lines(p, &own, "Touch pad to approve").unwrap().into_iter().map(|(_, t)| t).collect()
+        };
+        // what the page sends today: a note, and the rest back to the key's own address
+        let mut mine = bitcoin::read(&unhex(PAYMENT)).unwrap();
+        mine.outputs.remove(1);
+        assert_eq!(text(&mine), [
+            "SEND TEST BITCOIN",
+            "Note: Signed by 2 of",
+            " 3 Dabao shares",
+            "14396 sat back here",
+            "Fee 302 sat",
+            "Touch pad to approve",
+        ]);
+        // a payment to someone else, with change
+        let mut theirs = bitcoin::read(&unhex(PAYMENT)).unwrap();
+        theirs.outputs.remove(0);
+        assert_eq!(text(&theirs), [
+            "SEND TEST BITCOIN",
+            "5000 sat to",
+            "tb1p5cyxnuxmeuwuvkwf",
+            "em96lqzszd02n6xdcjrs",
+            "20cac6yqjjwudpxqp3mv",
+            "zv",
+            "14396 sat back here",
+            "Fee 302 sat",
+            "Touch pad to approve",
+        ]);
+        // an output that is neither an address this board can write nor a note: refused
+        theirs.outputs[0].script = unhex("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac");
+        assert!(payment_lines(&theirs, &own, "Touch").is_err());
+    }
+
+    #[test]
+    fn a_board_shows_a_payment_it_worked_out_itself() {
+        let (mut boards, group) = group(2);
+        let _ = group;
+        // the vector is for another key: its change output is then just another address, and the
+        // message is still worked out by the board
+        let shown = unhex(PAYMENT);
+        let sighash = bitcoin::read(&shown).unwrap().sighash;
+        let before = boards[0].finger.asked;
+        // a different message than the payment's: refused before any touch
+        boards[0].shown = shown.clone();
+        let r = boards[0].ask(S1, None, None, &[7u8; 32], &[]);
+        assert_ne!(r.status, 0);
+        assert!(r.text.contains("not what would be signed"), "{}", r.text);
+        // the right message, but this payment does not fit the screen: refused before any touch
+        boards[0].shown = shown;
+        let r = boards[0].ask(S1, None, None, &sighash, &[]);
+        assert_ne!(r.status, 0);
+        assert!(r.text.contains("does not fit"), "{}", r.text);
+        assert_eq!(boards[0].finger.asked, before);
     }
 
     #[test]
