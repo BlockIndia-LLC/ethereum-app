@@ -179,6 +179,28 @@ transaction that Bitcoin's Signet test network confirmed in block 333866:
 [`9b02cf48…148a7fb8`](https://mempool.space/signet/tx/9b02cf48df4a29c5dca6679c475d9a23a311790e3cce49ae079cfe90148a7fb8).
 The network itself checked that signature.
 
+### How it grew
+
+This was not designed in one piece. Each step below was built, tried on the boards, and its limit is
+what led to the next one. It stands on the signer this branch started from: a board that signs only when
+touched, with its key out of reach of the part that faces the computer (see the sections above).
+
+| | Step | What showed it works | What was still wrong |
+|---|---|---|---|
+| 1 | **Two boards, one key** (2 of 2). [`96b5170`](https://github.com/BlockIndia-LLC/ethereum-app/commit/96b51703ec3ec4d26d5c5a3f8ff95813f6beab6f), Dec 5 | Two boards made a key and signed; a separate verifier accepted the signature | Lose one board and the key is gone. The first build was also too big for the chip, so Ethereum signing had to come out of this firmware |
+| 2 | **Three shares, any two sign** (2 of 3). [`3969314`](https://github.com/BlockIndia-LLC/ethereum-app/commit/3969314388d43f821e71b355d3778c44e36485ba), Dec 5 | One board unplugged, the other board and a software party still signed for the same key | Working this step out showed that a computer carrying plain messages between three parties would learn the key. Encryption between the parties and the setup check were added before any 2-of-3 key was made |
+| 3 | **The browser as a party.** [`9615253`](https://github.com/BlockIndia-LLC/ethereum-app/commit/9615253944321c5dfa3679ddcab8b7e0e349e023), Dec 5 | The board's own signing code, built for the browser, made a key with two boards and signed, from a web page with nothing installed | The only judge of a signature was our own verifier |
+| 4 | **A Bitcoin address.** [`ef434bf`](https://github.com/BlockIndia-LLC/ethereum-app/commit/ef434bfdfbc5791dbcc4d1c09a006692ea47d7a4), Dec 5 | The Signet transaction above: the network checked the signature | Everyone who signs had to be at one computer |
+| 5 | **A signer in another place**, over public Nostr relays. [`37c336e`](https://github.com/BlockIndia-LLC/ethereum-app/commit/37c336ef18ec763eea0d75a33cdce8f8f99a0d32), Dec 7 | Two boards in two browsers, talking only through the relays, signed a text; the invited side read the request and approved it first | Tried on one PC only, not yet from two networks. Key creation still needs everyone at one computer |
+| 6 | **The same key as a Nostr account**: two shares sign a public note. Dec 9 | The two boards signed a note, a touch on each, and both relays took it: [`22f1cfd0…`](https://njump.me/note1ytcul58ycnc0jrj96mu36tt6y5kddz2nqyrkre28ksu0jh8umfwq6j5qqh). Read back from a relay, its id and signature check | One key used two ways: the account and the Bitcoin address can be linked, and the same shares control both |
+
+Between steps 4 and 5 the page went public (Dec 6): it is served from
+<https://dabao.blocksindia.com/mpc.html>, the firmware has a release, and the page checks a download
+against it.
+
+What it still cannot do is under [Limits](#limits). Next: a second split key on the boards, so the
+identity and the money are held by different keys.
+
 ### How it works
 
 The signing scheme is FROST over secp256k1, from the Zcash Foundation's `frost-secp256k1-tr` crate
@@ -301,8 +323,23 @@ board then asks for its touch as usual.
 * The relay notes are this page's own format, not NIP-44 or NIP-59, and not compatible with FROSTR or
   Keep, two existing projects that coordinate FROST signing over Nostr.
 
-`node tools/web/test/nostr.test.mjs` checks the relay signing against BIP-340's vectors; with `live`
-it also sends one note each way through the public relays.
+`node tools/web/test/nostr.test.mjs` checks the relay signing against BIP-340's vectors and the
+account names against NIP-19's examples; with `live` it also checks notes other people posted, posts
+one of its own, and sends one note each way through the public relays.
+
+### The same key as a Nostr account
+
+Nostr signs its notes with BIP-340 Schnorr, the signature the parties already make. So the shared
+key is also a Nostr account, with no change on the board: the account is the key's x-only public
+key (shown as an `npub`), a note is a kind 1 event, and the message two shares sign is the event's
+id. Step 5 of the page does this and gives the finished note to the two relays. A signer in another
+place is shown the note's words, and their page works the id out again from those words before it
+lets them approve.
+
+This is one key used two ways, not two keys. The Bitcoin address comes from the key adjusted by a
+Taproot tweak, so a signature for a note is no signature for the address, and the other way round.
+But the address can be worked out from the account by anyone, and the same shares control both. A
+separate split key for identity needs a second key slot on the boards; that is the next step.
 
 ### Tested
 
@@ -320,6 +357,19 @@ On two Dabao boards, from a Windows PC:
   window, and the signature checked as valid. With two browser shares in two tabs: a request
   refused, and a Bitcoin transaction shown, approved and signed. Not yet tried from two different
   networks, and no Bitcoin transaction has been sent this way with boards.
+* A Nostr note signed by the two boards, both plugged into one PC, a touch on each (Dec 9). Both
+  relays took it. Read back from a relay by a separate script, its id and signature check:
+  `22f1cfd0e4c4f0f90e45d6f91d2d7a252cd68953010761e547b438f95cfcda5c`, posted as
+  `npub1zyxsfdhpwfyt5zuumpsg6ztren6g95nvtcg8f53yze9q7xdw75vqeuk4qx`. It says "Signed by 2 of 3
+  shares of a key that never existed in one place. Dabao, Seedless Remote MPC signer."
+  [Read it](https://njump.me/note1ytcul58ycnc0jrj96mu36tt6y5kddz2nqyrkre28ksu0jh8umfwq6j5qqh).
+
+Without boards:
+
+* A Nostr note signed by two browser shares in two tabs, one of them asking through the relays. Both
+  relays took it, and read back from a relay its id and signature check:
+  `e28c8b62aa1599ef4431c2a84af0c63da19a30d300409379b669f9e875b3549b`. With boards, a note has not yet
+  been signed with one of them in another place.
 
 ### Limits
 
