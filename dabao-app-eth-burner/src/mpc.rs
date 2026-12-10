@@ -267,6 +267,16 @@ const GREY: u16 = 0xc618;
 
 type ScreenLine = (u16, String);
 
+// ---- what a board with a status light shows: dim, so it can be looked at
+/// Idle.
+const LIGHT_BLUE: (u8, u8, u8) = (0, 0, 28);
+/// Waiting for a touch.
+const LIGHT_AMBER: (u8, u8, u8) = (48, 22, 0);
+/// Approved, signed or stored.
+const LIGHT_GREEN: (u8, u8, u8) = (0, 36, 0);
+/// Not approved, or something failed.
+const LIGHT_RED: (u8, u8, u8) = (48, 0, 0);
+
 fn wrap(colour: u16, text: &str, width: usize) -> Vec<ScreenLine> {
     let all: Vec<char> = text.chars().collect();
     all.chunks(width.max(1)).map(|c| (colour, c.iter().collect())).collect()
@@ -589,6 +599,7 @@ fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
     }
     lines.truncate(ROWS);
     confirm.show(&lines).ok();
+    confirm.light(if colour == RED { LIGHT_RED } else { LIGHT_GREEN });
 }
 
 /// What this board holds, for the screen.
@@ -601,6 +612,7 @@ pub fn ready(slots: &mut dyn Slots, confirm: &mut dyn Confirm) {
         }
         None => status(confirm, "READY", GREEN, "No key share yet"),
     }
+    confirm.light(LIGHT_BLUE);
 }
 
 /// Ask the person holding the board. What is asked goes on the screen first, in
@@ -609,6 +621,7 @@ fn touch(confirm: &mut dyn Confirm, what: &str, lines: &[ScreenLine]) -> Result<
     let (how, secs) = (confirm.how(), confirm.timeout().as_secs());
     confirm.show(lines).map_err(|why| (ErrorCode::NotReady, format!("can't show the request: {why}")))?;
     log::info!("{what}: {how} within {secs} s to approve");
+    confirm.light(LIGHT_AMBER);
     match confirm.confirm() {
         Decision::Approved => Ok(()),
         Decision::TimedOut(seen) => {
@@ -861,10 +874,14 @@ mod tests {
         asked: u32,
         /// Every line that was put on the screen.
         screen: Vec<String>,
+        /// Every colour the status light was set to.
+        lights: Vec<(u8, u8, u8)>,
     }
 
     impl Confirm for Finger {
         fn how(&self) -> &'static str { "test" }
+
+        fn light(&mut self, rgb: (u8, u8, u8)) { self.lights.push(rgb); }
 
         fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
             self.screen.extend(lines.iter().map(|(_, text)| text.clone()));
@@ -900,7 +917,7 @@ mod tests {
 
     impl Board {
         fn new() -> Self {
-            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new() }, taproot: false, shown: Vec::new() }
+            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new() }, taproot: false, shown: Vec::new() }
         }
 
         fn ask(&mut self, command: u64, id: Option<u64>, total: Option<u64>, data: &[u8], parts: &[Vec<u8>]) -> Reply {
@@ -1184,6 +1201,27 @@ mod tests {
         assert_ne!(r.status, 0);
         assert!(r.text.contains("does not fit"), "{}", r.text);
         assert_eq!(boards[0].finger.asked, before);
+    }
+
+    #[test]
+    fn the_status_light_follows_a_request() {
+        let (mut boards, _) = group(2);
+        // waiting for a touch, then approved; and once this board's part is done
+        boards[0].finger.lights.clear();
+        let ca = tag(0, &boards[0].ok(S1, b"hello", &[]).bytes);
+        assert_eq!(boards[0].finger.lights, [LIGHT_AMBER, LIGHT_GREEN]);
+        let cb = tag(1, &boards[1].ok(S1, b"hello", &[]).bytes);
+        let package = boards[0].ok(PACKAGE, b"hello", &[ca, cb]).bytes;
+        boards[0].ok(S2, &package, &[]);
+        assert_eq!(boards[0].finger.lights, [LIGHT_AMBER, LIGHT_GREEN, LIGHT_GREEN]);
+        // waiting, then not approved
+        boards[1].finger.lights.clear();
+        boards[1].finger.touches = false;
+        assert_ne!(boards[1].ask(S1, None, None, b"hello", &[]).status, 0);
+        assert_eq!(boards[1].finger.lights, [LIGHT_AMBER, LIGHT_RED]);
+        // idle
+        ready(&mut boards[1].slots, &mut boards[1].finger);
+        assert_eq!(boards[1].finger.lights.last(), Some(&LIGHT_BLUE));
     }
 
     #[test]

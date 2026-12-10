@@ -30,6 +30,8 @@ pub trait Confirm {
     /// (RGB565) and text. An error means it is not there, and nothing must be
     /// approved. Without a screen this does nothing.
     fn show(&mut self, _lines: &[(u16, String)]) -> Result<(), String> { Ok(()) }
+    /// Set the device's status light, if it has one, to this red, green and blue.
+    fn light(&mut self, _rgb: (u8, u8, u8)) {}
     fn timeout(&self) -> Duration;
     fn confirm(&mut self) -> Decision;
     /// Development aid: what the sensor reads over the next half second, as
@@ -45,6 +47,25 @@ pub struct Touch {
     /// After the pad: the screen adds its pins to the BIO mapping without
     /// disturbing the pad's.
     screen: crate::screen::Screen,
+    /// A status light on pad PB5, if this build has one and it started.
+    #[cfg(all(feature = "light", not(feature = "screen")))]
+    light: Option<bio_lib::ws2812::Ws2812>,
+}
+
+/// The status light, on BIO pin 5 (pad PB5). `SetOnly`: the touch pad's pin stays mapped.
+#[cfg(all(target_os = "xous", feature = "light", not(feature = "screen")))]
+fn start_light() -> Option<bio_lib::ws2812::Ws2812> {
+    use bao1x_api::bio::IoConfigMode;
+    match bio_lib::ws2812::Ws2812::new(bio_lib::ws2812::LedVariant::B, arbitrary_int::u5::new(5), Some(IoConfigMode::SetOnly)) {
+        Ok(light) => {
+            log::info!("status light on pad PB5 (BIO pin 5)");
+            Some(light)
+        }
+        Err(e) => {
+            log::error!("no status light: {e:?}");
+            None
+        }
+    }
 }
 
 #[cfg(target_os = "xous")]
@@ -60,11 +81,23 @@ impl Touch {
         match bio_lib::captouch::Captouch::new(arbitrary_int::u5::new(Self::BIO_PIN), None) {
             Ok(pad) => {
                 log::info!("touch-to-confirm on pad PB1 (BIO pin {})", Self::BIO_PIN);
-                Touch { pad: Some(pad), why_not: String::new(), screen: crate::screen::Screen::new() }
+                Touch {
+                    pad: Some(pad),
+                    why_not: String::new(),
+                    screen: crate::screen::Screen::new(),
+                    #[cfg(all(feature = "light", not(feature = "screen")))]
+                    light: start_light(),
+                }
             }
             Err(e) => {
                 log::error!("no touch sensor, signing is disabled: {e:?}");
-                Touch { pad: None, why_not: format!("{e:?}"), screen: crate::screen::Screen::new() }
+                Touch {
+                    pad: None,
+                    why_not: format!("{e:?}"),
+                    screen: crate::screen::Screen::new(),
+                    #[cfg(all(feature = "light", not(feature = "screen")))]
+                    light: start_light(),
+                }
             }
         }
     }
@@ -80,6 +113,13 @@ impl Confirm for Touch {
         let lines: Vec<crate::screen::Line> =
             lines.iter().map(|(colour, text)| crate::screen::Line { colour: *colour, text: text.clone() }).collect();
         self.screen.show(&lines)
+    }
+
+    #[cfg(all(feature = "light", not(feature = "screen")))]
+    fn light(&mut self, (r, g, b): (u8, u8, u8)) {
+        if let Some(light) = &mut self.light {
+            light.send(&[bio_lib::ws2812::rgb_to_u32(r, g, b)]);
+        }
     }
 
     fn timeout(&self) -> Duration { DEFAULT_TIMEOUT }

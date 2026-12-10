@@ -1,6 +1,6 @@
 [package]
 name = "dabao-eth-burner"
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Ethereum burner signer for a bare dabao (Xous, no screen, USB HID)"
@@ -86,6 +86,9 @@ board-dabao = [
 mpc-only = []
 # A Waveshare Pico-LCD-1.3 on a BIO core: what is asked is shown before the touch (see src/screen.rs).
 screen = []
+# One WS2812 light on pad PB5 (BIO pin 5) that shows what the board is doing: for a board without a
+# display. The light and the display both need BIO FIFOs 1 and 2, so with `screen` the light is left out.
+light = ["bio-lib/ws2812"]
 # utralib/std: the register types bao1x-hal's BIO driver needs
 bao1x = ["utralib/bao1x", "utralib/std"]
 
