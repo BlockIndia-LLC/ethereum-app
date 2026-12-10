@@ -194,6 +194,7 @@ touched, with its key out of reach of the part that faces the computer (see the 
 | 5 | **A signer in another place**, over public Nostr relays. [`37c336e`](https://github.com/BlockIndia-LLC/ethereum-app/commit/37c336ef18ec763eea0d75a33cdce8f8f99a0d32), Dec 7 | Two boards in two browsers, talking only through the relays, signed a text; the invited side read the request and approved it first | Tried on one PC only, not yet from two networks. Key creation still needs everyone at one computer |
 | 6 | **The same key as a Nostr account**: two shares sign a public note. Dec 9 | The two boards signed a note, a touch on each, and both relays took it: [`22f1cfd0…`](https://njump.me/note1ytcul58ycnc0jrj96mu36tt6y5kddz2nqyrkre28ksu0jh8umfwq6j5qqh). Read back from a relay, its id and signature check | One key used two ways: the account and the Bitcoin address can be linked, and the same shares control both |
 | 7 | **The board shows what it signs**, on a small display, before the touch. Branch [`mpc-screen`](https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-screen), firmware 0.11.0, Dec 9 | On the board with the display: a text, a Nostr note and a Signet payment each read on the display, then signed with the other board. The payment: [`3682f1d1…`](https://blockstream.info/signet/tx/3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696) | One display between two boards: the other board still signs unseen. Refusals are tested in code, not yet on the board |
+| 8 | **A status light**: one RGB light says what the board is doing. Branch [`mpc-light`](https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-light), firmware 0.12.1, Dec 10 | On the board with the display: blue when idle, amber while it waits for a touch, green after one, red after none. Display, light and touch pad each run on their own BIO core | Tested on one board. The colours say that something is asked and how it ended, not what is asked: that is the display's job |
 
 Between steps 4 and 5 the page went public (Dec 6): it is served from
 <https://dabao.blocksindia.com/mpc.html>, the firmware has a release, and the page checks a download
@@ -373,6 +374,48 @@ cargo build --release --target riscv32imac-unknown-xous-elf --features board-dab
 
 The two programs are 750,336 bytes of the 892,928 a Dabao has for them.
 
+### A status light
+
+Firmware 0.12.1, built with the `light` feature, drives one WS2812 light (a LilyPad Pixel, or any
+single WS2812B) from a BIO core. It works with or without the display.
+
+| Colour | The board is |
+|---|---|
+| Blue | idle |
+| Amber | waiting for a touch |
+| Green | done: approved, signed or stored |
+| Red | not approved, or something failed |
+
+| Light | Dabao pad |
+|---|---|
+| + | 3V3 |
+| - | GND |
+| DI | PB5 |
+
+The light is made for 5 V. At 3.3 V it is dimmer and it works, and the data line needs no level
+shifter.
+
+A Baochip-1x has four BIO cores and four FIFOs between them and the main processor. The touch pad has
+FIFO 3 and the display has FIFOs 1 and 2. xous-core's own WS2812 driver also wants FIFOs 1 and 2, so
+`src/light.rs` is a smaller one that needs only FIFO 0: one light, each colour sent as it arrives, and
+nothing reported back. Its bit timings are xous-core's.
+
+The touch pad is started last, because of a mistake in xous-core's HAL. A touch pad's BIO core takes
+its clock from the pad's own pin. In `libs/bao1x-hal/src/bio_hw.rs`, `apply_config` for core 3 masks
+the "uses an outside clock" bits with `0xb0111`, where `0b0111` is meant, and so switches the outside
+clock off for cores 1 and 2 as well. With touch pad, light and display, the display took core 3: the
+pad then read one number, touched or not, and nothing could be approved. Firmware 0.12.0 had this.
+Started last, the pad has core 3 and nothing is set up after it.
+
+```sh
+# a board with the display and the light
+cargo build --release --target riscv32imac-unknown-xous-elf --features board-dabao,bao1x,mpc-only,screen,light
+# a board with the light alone
+cargo build --release --target riscv32imac-unknown-xous-elf --features board-dabao,bao1x,mpc-only,light
+```
+
+With both, the two programs are 754,432 bytes.
+
 ### Tested
 
 On two Dabao boards, from a Windows PC:
@@ -402,6 +445,11 @@ On two Dabao boards, from a Windows PC:
   (the note, 8,037 sat back to the same address, fee 1,963 sat of a 10,000 sat coin) and the network
   accepted it:
   [`3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696`](https://blockstream.info/signet/tx/3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696).
+* The light (Dec 10), on the board with the display, firmware 0.12.1, signing with the other board on
+  0.10.0. The share was still there after the new firmware was installed. Blue at rest. A text was
+  asked: amber, the text on the display, a touch, green, and the signature was accepted. Asked again
+  and not touched: red after the 15 seconds, and NOT APPROVED on the display. The pad rests at 83 and
+  a finger reads 100 to 400. The build with the light alone has not been run on a board.
   Not tried on the board: a request left to time out, and the refusals (other words than the ones
   signed, a payment that does not fit); those run in the unit tests. A payment to another address
   has only been laid out in the unit tests: the page does not make one.
