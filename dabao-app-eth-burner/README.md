@@ -391,6 +391,10 @@ Green and red last five seconds, then the light is blue again (firmware 0.13.1).
 green from an hour ago would look like something just approved. If a new request comes within the
 five seconds, the light goes amber and stays amber.
 
+From firmware 0.13.2 the display does the same: SIGNED, REFUSED or NOT APPROVED stay for those five
+seconds, then it shows READY again with the share it holds. That includes APPROVED: a board that
+waits longer than five seconds for the other signer shows READY, then SIGNED.
+
 | Light | Dabao pad |
 |---|---|
 | + | 3V3 |
@@ -511,6 +515,11 @@ On two Dabao boards, from a Windows PC:
   still there. Green after an approval, red after a refusal, and each time blue again about five
   seconds later. Not tried on the board: a new request inside the five seconds; that runs in the
   unit tests.
+* The display going back to READY (Dec 10), on the same board with firmware 0.13.2. The share was
+  still there. After an approval and after a refusal the result stayed about five seconds, then
+  the display showed READY and the light was blue. Not tried on the board: a new request inside
+  the five seconds. The unit tests check that the board is told to go back to rest, not the
+  timer itself.
 
 Without boards:
 
