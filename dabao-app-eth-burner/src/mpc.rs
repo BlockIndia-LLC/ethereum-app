@@ -1226,6 +1226,7 @@ mod tests {
         let (mut boards, _) = group(2);
         // waiting for a touch, then approved; and once this board's part is done
         boards[0].finger.lights.clear();
+        boards[0].finger.rests.clear();
         let ca = tag(0, &boards[0].ok(S1, b"hello", &[]).bytes);
         assert_eq!(boards[0].finger.lights, [LIGHT_AMBER, LIGHT_GREEN]);
         // green is news: the light is told to be blue again five seconds later
