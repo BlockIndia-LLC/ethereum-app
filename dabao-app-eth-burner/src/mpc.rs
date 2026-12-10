@@ -285,11 +285,11 @@ fn wrap(colour: u16, text: &str, width: usize) -> Vec<ScreenLine> {
 /// The screen for one signing request. Text that is all printable is shown as
 /// text (a long one is cut, and says so); anything else as a fingerprint: the
 /// 32 bytes themselves, or the SHA-256 of a longer message.
-fn sign_lines(message: &[u8], share: u8, prompt: &str) -> Vec<ScreenLine> {
+fn sign_lines(message: &[u8], share: u8, prompt: &str, rows: usize) -> Vec<ScreenLine> {
     let mut lines = wrap(YELLOW, &format!("SIGN WITH SHARE {share}"), COLS);
     if message.iter().all(|b| (b' '..=b'~').contains(b)) {
         let mut body = wrap(WHITE, &String::from_utf8_lossy(message), COLS);
-        let room = ROWS - 3;
+        let room = rows - 3;
         if body.len() > room {
             body.truncate(room);
             lines.extend(body);
@@ -492,7 +492,12 @@ mod bitcoin {
 /// The screen for a Bitcoin payment: every output, and the fee. A payment that
 /// doesn't fit, or has an output the board can't name, is refused rather than
 /// shown in part. `own` is the script of this key's own address.
-fn payment_lines(p: &bitcoin::Payment, own: &[u8], prompt: &str) -> Result<Vec<ScreenLine>, &'static str> {
+fn payment_lines(
+    p: &bitcoin::Payment,
+    own: &[u8],
+    prompt: &str,
+    rows: usize,
+) -> Result<Vec<ScreenLine>, &'static str> {
     let mut lines = wrap(YELLOW, "SEND TEST BITCOIN", COLS);
     for o in &p.outputs {
         if o.script == own {
@@ -522,7 +527,7 @@ fn payment_lines(p: &bitcoin::Payment, own: &[u8], prompt: &str) -> Result<Vec<S
     }
     lines.extend(wrap(ORANGE, &format!("Fee {} sat", p.fee), COLS));
     lines.extend(wrap(GREEN, prompt, COLS));
-    if lines.len() > ROWS {
+    if lines.len() > rows {
         return Err("the payment does not fit the screen");
     }
     Ok(lines)
@@ -571,11 +576,11 @@ fn note_text(shown: &[u8], account: &[u8]) -> Result<String, &'static str> {
 }
 
 /// The screen for a Nostr note: its words, cut if they don't fit, and that says so.
-fn note_lines(words: &str, share: u8, prompt: &str) -> Vec<ScreenLine> {
+fn note_lines(words: &str, share: u8, prompt: &str, rows: usize) -> Vec<ScreenLine> {
     let mut lines = wrap(YELLOW, "POST PUBLIC NOTE", COLS);
     lines.extend(wrap(GREY, &format!("Nostr, share {share}"), COLS));
     let mut body = wrap(WHITE, words, COLS);
-    let room = ROWS - 4;
+    let room = rows - 4;
     if body.len() > room {
         body.truncate(room);
         lines.extend(body);
@@ -627,6 +632,10 @@ fn touch(confirm: &mut dyn Confirm, what: &str, lines: &[ScreenLine]) -> Result<
         Decision::TimedOut(seen) => {
             status(confirm, "NOT APPROVED", RED, "");
             Err((ErrorCode::UserRejected, format!("not approved: {how} within {secs} s ({seen})")))
+        }
+        Decision::Refused => {
+            status(confirm, "REFUSED", RED, "");
+            Err((ErrorCode::UserRejected, "refused on the board".to_string()))
         }
         Decision::Unavailable(why) => {
             status(confirm, "TOUCH PAD FAILED", RED, "");
@@ -761,7 +770,7 @@ impl Mpc {
                 self.signing = None;
                 let share = key.identifier().serialize().last().copied().unwrap_or(0);
                 let lines = if req.shown.is_empty() {
-                    sign_lines(&req.data, share, confirm.prompt())
+                    sign_lines(&req.data, share, confirm.prompt(), confirm.rows())
                 } else if req.shown.starts_with(b"btc1") {
                     // a Bitcoin payment: the board works the message out again from the transaction
                     let payment = bitcoin::read(&req.shown).map_err(invalid)?;
@@ -770,7 +779,7 @@ impl Mpc {
                     }
                     let output = group.tweak::<&[u8]>(None).verifying_key().serialize().map_err(internal("output key"))?;
                     let own = [&[0x51, 0x20][..], &output[1..]].concat();
-                    payment_lines(&payment, &own, confirm.prompt()).map_err(invalid)?
+                    payment_lines(&payment, &own, confirm.prompt(), confirm.rows()).map_err(invalid)?
                 } else {
                     // a Nostr note: the message is the SHA-256 of what is shown
                     if Sha256::digest(&req.shown)[..] != req.data[..] {
@@ -778,7 +787,7 @@ impl Mpc {
                     }
                     let public = group.verifying_key().serialize().map_err(internal("group key"))?;
                     let words = note_text(&req.shown, &public[1..]).map_err(invalid)?;
-                    note_lines(&words, share, confirm.prompt())
+                    note_lines(&words, share, confirm.prompt(), confirm.rows())
                 };
                 touch(confirm, "sign with this board's share", &lines)?;
                 status(confirm, "APPROVED", GREEN, "Waiting for the     other signer");
@@ -1147,9 +1156,9 @@ mod tests {
         assert!(bitcoin::address(&unhex("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac")).is_none());
 
         // a note, a payment to someone else and the change: one line too many, so refused whole
-        assert_eq!(payment_lines(&p, &own, "Touch pad to approve").unwrap_err(), "the payment does not fit the screen");
+        assert_eq!(payment_lines(&p, &own, "Touch pad to approve", ROWS).unwrap_err(), "the payment does not fit the screen");
         let text = |p: &bitcoin::Payment| -> Vec<String> {
-            payment_lines(p, &own, "Touch pad to approve").unwrap().into_iter().map(|(_, t)| t).collect()
+            payment_lines(p, &own, "Touch pad to approve", ROWS).unwrap().into_iter().map(|(_, t)| t).collect()
         };
         // what the page sends today: a note, and the rest back to the key's own address
         let mut mine = bitcoin::read(&unhex(PAYMENT)).unwrap();
@@ -1178,7 +1187,7 @@ mod tests {
         ]);
         // an output that is neither an address this board can write nor a note: refused
         theirs.outputs[0].script = unhex("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac");
-        assert!(payment_lines(&theirs, &own, "Touch").is_err());
+        assert!(payment_lines(&theirs, &own, "Touch", ROWS).is_err());
     }
 
     #[test]
@@ -1226,14 +1235,24 @@ mod tests {
     }
 
     #[test]
+    fn a_board_that_scrolls_is_given_the_whole_note() {
+        let words = "x".repeat(200);
+        let lines = note_lines(&words, 2, "Green: yes   Red: no", 40);
+        // heading, account, ten lines of twenty letters, the prompt: nothing cut
+        assert_eq!(lines.len(), 13);
+        assert!(lines.iter().all(|(_, t)| !t.starts_with("...of")));
+        assert_eq!(lines.last().unwrap().1, "Green: yes   Red: no");
+    }
+
+    #[test]
     fn a_long_note_is_cut_and_says_so() {
-        let lines = note_lines(&"x".repeat(200), 2, "Touch pad to approve");
+        let lines = note_lines(&"x".repeat(200), 2, "Touch pad to approve", ROWS);
         assert_eq!(lines.len(), ROWS);
         assert!(lines.iter().all(|(_, t)| t.chars().count() <= COLS));
         assert_eq!(lines[ROWS - 2].1, "...of 200 letters");
-        let short = sign_lines(b"hello dabao", 1, "Touch pad to approve");
+        let short = sign_lines(b"hello dabao", 1, "Touch pad to approve", ROWS);
         assert_eq!(short.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["SIGN WITH SHARE 1", "hello dabao", "Touch pad to approve"]);
-        assert!(sign_lines(&[7u8; 32], 1, "Touch pad to approve").len() <= ROWS);
+        assert!(sign_lines(&[7u8; 32], 1, "Touch pad to approve", ROWS).len() <= ROWS);
     }
 
     #[test]

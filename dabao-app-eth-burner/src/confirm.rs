@@ -14,6 +14,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub enum Decision {
     Approved,
+    /// The person said no, with the device's refuse button.
+    #[cfg_attr(not(all(target_os = "xous", feature = "buttons")), allow(dead_code))]
+    Refused,
     /// Nobody approved in time; the text says what the sensor saw.
     TimedOut(String),
     /// The sensor can't be used: the request is refused.
@@ -30,6 +33,8 @@ pub trait Confirm {
     /// (RGB565) and text. An error means it is not there, and nothing must be
     /// approved. Without a screen this does nothing.
     fn show(&mut self, _lines: &[(u16, String)]) -> Result<(), String> { Ok(()) }
+    /// How many lines a request may have. More than the screen's ten only if the device can scroll.
+    fn rows(&self) -> usize { 10 }
     /// Set the device's status light, if it has one, to this red, green and blue.
     fn light(&mut self, _rgb: (u8, u8, u8)) {}
     fn timeout(&self) -> Duration;
@@ -50,6 +55,13 @@ pub struct Touch {
     /// A status light on pad PB5, if this build has one and it started.
     #[cfg(feature = "light")]
     light: Option<crate::light::Light>,
+    #[cfg(feature = "buttons")]
+    buttons: crate::buttons::Buttons,
+    /// What was last shown, in full, and the first body line on the screen now.
+    #[cfg(feature = "buttons")]
+    shown: Vec<(u16, String)>,
+    #[cfg(feature = "buttons")]
+    top: usize,
 }
 
 /// The status light, if it starts. A board without one works as before.
@@ -107,20 +119,80 @@ impl Touch {
             screen,
             #[cfg(feature = "light")]
             light,
+            #[cfg(feature = "buttons")]
+            buttons: crate::buttons::Buttons::new(),
+            #[cfg(feature = "buttons")]
+            shown: Vec::new(),
+            #[cfg(feature = "buttons")]
+            top: 0,
         }
+    }
+
+    /// The screen's ten lines.
+    #[cfg(feature = "buttons")]
+    const SCREEN_ROWS: usize = 10;
+    /// A request may be this long: it is scrolled.
+    #[cfg(feature = "buttons")]
+    const MOST_ROWS: usize = 40;
+
+    /// Whether the end of what is shown is on the screen.
+    #[cfg(feature = "buttons")]
+    fn at_end(&self) -> bool {
+        self.shown.len() <= Self::SCREEN_ROWS || self.top + Self::SCREEN_ROWS - 1 >= self.shown.len() - 1
+    }
+
+    /// Draws the part of `shown` that starts at `top`. A request that fits is drawn whole. A longer
+    /// one keeps its last line, the prompt, for the end: until then the bottom line says there is more.
+    #[cfg(feature = "buttons")]
+    fn draw(&mut self) -> Result<(), String> {
+        use crate::screen::Line;
+        let line = |(colour, text): &(u16, String)| Line { colour: *colour, text: text.clone() };
+        let lines: Vec<Line> = if self.shown.len() <= Self::SCREEN_ROWS {
+            self.shown.iter().map(line).collect()
+        } else {
+            let body = &self.shown[..self.shown.len() - 1];
+            let mut lines: Vec<Line> = body.iter().skip(self.top).take(Self::SCREEN_ROWS - 1).map(line).collect();
+            if self.at_end() {
+                lines.push(line(&self.shown[self.shown.len() - 1]));
+            } else {
+                // orange
+                lines.push(Line { colour: 0xfd20, text: "Joystick down: more".into() });
+            }
+            lines
+        };
+        self.screen.show(&lines)
     }
 }
 
 #[cfg(target_os = "xous")]
 impl Confirm for Touch {
+    #[cfg(not(feature = "buttons"))]
     fn how(&self) -> &'static str { "touch pad PB1" }
 
+    #[cfg(not(feature = "buttons"))]
     fn prompt(&self) -> &'static str { "Touch pad to approve" }
 
+    #[cfg(not(feature = "buttons"))]
     fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
         let lines: Vec<crate::screen::Line> =
             lines.iter().map(|(colour, text)| crate::screen::Line { colour: *colour, text: text.clone() }).collect();
         self.screen.show(&lines)
+    }
+
+    #[cfg(feature = "buttons")]
+    fn how(&self) -> &'static str { "press the green button or touch pad PB1" }
+
+    #[cfg(feature = "buttons")]
+    fn prompt(&self) -> &'static str { "Green: yes   Red: no" }
+
+    #[cfg(feature = "buttons")]
+    fn rows(&self) -> usize { Self::MOST_ROWS }
+
+    #[cfg(feature = "buttons")]
+    fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
+        self.shown = lines.to_vec();
+        self.top = 0;
+        self.draw()
     }
 
     #[cfg(feature = "light")]
@@ -154,12 +226,50 @@ impl Confirm for Touch {
         // On a dabao the bare pad idles at a steady 49 (51 at most) and a
         // fingertip reads 55 to 200, rising while it stays.
         let level = hi.saturating_add((hi / 10).max(5));
-        let start = Instant::now();
+        #[cfg_attr(feature = "buttons", allow(unused_mut))]
+        let mut start = Instant::now();
         let (mut hits, mut peak) = (0, 0u32);
+        // A button counts once it has been seen up: one held down, or shorted, does nothing.
+        #[cfg(feature = "buttons")]
+        let (mut green_up, mut red_up, mut was) = (false, false, crate::buttons::Pressed::default());
         while start.elapsed() < self.timeout() {
-            let r = pad.raw_status();
+            #[cfg(feature = "buttons")]
+            {
+                let now = self.buttons.read();
+                green_up |= !now.green;
+                red_up |= !now.red;
+                if now.red && was.red && red_up {
+                    return Decision::Refused;
+                }
+                // one line per push of the joystick, and the wait starts again: reading takes time
+                let most = self.shown.len().saturating_sub(Self::SCREEN_ROWS);
+                let top = if now.down && !was.down {
+                    (self.top + 1).min(most)
+                } else if now.up && !was.up {
+                    self.top.saturating_sub(1)
+                } else {
+                    self.top
+                };
+                if top != self.top {
+                    self.top = top;
+                    if let Err(e) = self.draw() {
+                        return Decision::Unavailable(format!("screen: {e}"));
+                    }
+                    start = Instant::now();
+                }
+                // green, held for two readings, and only with the end of the request on the screen
+                if now.green && was.green && green_up && self.at_end() {
+                    return Decision::Approved;
+                }
+                was = now;
+            }
+            let r = self.pad.as_ref().map_or(0, |pad| pad.raw_status());
             peak = peak.max(r);
-            if r > level {
+            #[cfg(feature = "buttons")]
+            let may = self.at_end();
+            #[cfg(not(feature = "buttons"))]
+            let may = true;
+            if r > level && may {
                 hits += 1;
                 if hits >= Self::HITS {
                     return Decision::Approved;

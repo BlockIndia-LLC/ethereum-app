@@ -18,6 +18,8 @@ pub mod mpc;
 pub mod protocol;
 #[cfg(all(target_os = "xous", feature = "light"))]
 pub mod light;
+#[cfg(all(target_os = "xous", feature = "buttons"))]
+pub mod buttons;
 pub mod screen;
 pub mod signer;
 pub mod transport;

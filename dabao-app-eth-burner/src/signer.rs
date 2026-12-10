@@ -281,6 +281,10 @@ impl<C: Confirm> Burner<C> {
                 log::info!("sign-request {}: not approved ({seen})", req.derivation_path);
                 return Err(error(ErrorCode::UserRejected, &format!("not approved: {how} within {secs} s ({seen})")));
             }
+            Decision::Refused => {
+                log::info!("sign-request {}: refused", req.derivation_path);
+                return Err(error(ErrorCode::UserRejected, "refused on the device"));
+            }
             Decision::Unavailable(why) => {
                 log::error!("sign-request {}: can't ask for approval ({why})", req.derivation_path);
                 return Err(error(ErrorCode::NotReady, &format!("can't ask for approval: {why}")));
