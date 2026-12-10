@@ -37,6 +37,9 @@ pub trait Confirm {
     fn rows(&self) -> usize { 10 }
     /// Set the device's status light, if it has one, to this red, green and blue.
     fn light(&mut self, _rgb: (u8, u8, u8)) {}
+    /// Set the light to `rgb` and, unless it is set again first, to `rest` once `after` has passed:
+    /// how a request ended is news for a few seconds, not a state.
+    fn light_then(&mut self, rgb: (u8, u8, u8), _rest: (u8, u8, u8), _after: Duration) { self.light(rgb) }
     fn timeout(&self) -> Duration;
     fn confirm(&mut self) -> Decision;
     /// Development aid: what the sensor reads over the next half second, as
@@ -54,7 +57,10 @@ pub struct Touch {
     screen: crate::screen::Screen,
     /// A status light on pad PB5, if this build has one and it started.
     #[cfg(feature = "light")]
-    light: Option<crate::light::Light>,
+    light: Option<std::sync::Arc<std::sync::Mutex<SendLight>>>,
+    /// Counts the times the light was set: a colour waiting for its turn gives way to a newer one.
+    #[cfg(feature = "light")]
+    light_sets: std::sync::Arc<std::sync::atomic::AtomicU32>,
     #[cfg(feature = "buttons")]
     buttons: crate::buttons::Buttons,
     /// What was last shown, in full, and the first body line on the screen now.
@@ -64,13 +70,20 @@ pub struct Touch {
     top: usize,
 }
 
+/// The light, for the thread that sets it back to its resting colour.
+#[cfg(all(target_os = "xous", feature = "light"))]
+struct SendLight(crate::light::Light);
+// Safety: the light's registers are its own FIFO's, and every use of them is behind the mutex.
+#[cfg(all(target_os = "xous", feature = "light"))]
+unsafe impl Send for SendLight {}
+
 /// The status light, if it starts. A board without one works as before.
 #[cfg(all(target_os = "xous", feature = "light"))]
-fn start_light() -> Option<crate::light::Light> {
+fn start_light() -> Option<std::sync::Arc<std::sync::Mutex<SendLight>>> {
     match crate::light::Light::new() {
         Ok(light) => {
             log::info!("status light on pad PB5 (BIO pin 5)");
-            Some(light)
+            Some(std::sync::Arc::new(std::sync::Mutex::new(SendLight(light))))
         }
         Err(e) => {
             log::error!("no status light: {e}");
@@ -119,6 +132,8 @@ impl Touch {
             screen,
             #[cfg(feature = "light")]
             light,
+            #[cfg(feature = "light")]
+            light_sets: Default::default(),
             #[cfg(feature = "buttons")]
             buttons: crate::buttons::Buttons::new(),
             #[cfg(feature = "buttons")]
@@ -197,11 +212,29 @@ impl Confirm for Touch {
 
     #[cfg(feature = "light")]
     fn light(&mut self, rgb: (u8, u8, u8)) {
-        if let Some(light) = &mut self.light {
-            if let Err(e) = light.set(rgb) {
+        use std::sync::atomic::Ordering;
+        self.light_sets.fetch_add(1, Ordering::SeqCst);
+        if let Some(light) = &self.light {
+            if let Err(e) = light.lock().unwrap().0.set(rgb) {
                 log::error!("status light: {e}");
             }
         }
+    }
+
+    #[cfg(feature = "light")]
+    fn light_then(&mut self, rgb: (u8, u8, u8), rest: (u8, u8, u8), after: Duration) {
+        use std::sync::atomic::Ordering;
+        self.light(rgb);
+        let Some(light) = self.light.clone() else { return };
+        let (sets, mine) = (self.light_sets.clone(), self.light_sets.load(Ordering::SeqCst));
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            // the lock first: a newer colour is either counted by now, or comes after this one
+            let mut light = light.lock().unwrap();
+            if sets.load(Ordering::SeqCst) == mine {
+                light.0.set(rest).ok();
+            }
+        });
     }
 
     fn timeout(&self) -> Duration { DEFAULT_TIMEOUT }

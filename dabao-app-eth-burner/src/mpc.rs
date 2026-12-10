@@ -276,6 +276,8 @@ const LIGHT_AMBER: (u8, u8, u8) = (48, 22, 0);
 const LIGHT_GREEN: (u8, u8, u8) = (0, 36, 0);
 /// Not approved, or something failed.
 const LIGHT_RED: (u8, u8, u8) = (48, 0, 0);
+/// How long green or red stays before the light is blue again.
+const LIGHT_NEWS: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn wrap(colour: u16, text: &str, width: usize) -> Vec<ScreenLine> {
     let all: Vec<char> = text.chars().collect();
@@ -604,7 +606,7 @@ fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
     }
     lines.truncate(ROWS);
     confirm.show(&lines).ok();
-    confirm.light(if colour == RED { LIGHT_RED } else { LIGHT_GREEN });
+    confirm.light_then(if colour == RED { LIGHT_RED } else { LIGHT_GREEN }, LIGHT_BLUE, LIGHT_NEWS);
 }
 
 /// What this board holds, for the screen.
@@ -885,12 +887,19 @@ mod tests {
         screen: Vec<String>,
         /// Every colour the status light was set to.
         lights: Vec<(u8, u8, u8)>,
+        /// What the light was told to go back to, and after how long.
+        rests: Vec<((u8, u8, u8), std::time::Duration)>,
     }
 
     impl Confirm for Finger {
         fn how(&self) -> &'static str { "test" }
 
         fn light(&mut self, rgb: (u8, u8, u8)) { self.lights.push(rgb); }
+
+        fn light_then(&mut self, rgb: (u8, u8, u8), rest: (u8, u8, u8), after: std::time::Duration) {
+            self.light(rgb);
+            self.rests.push((rest, after));
+        }
 
         fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
             self.screen.extend(lines.iter().map(|(_, text)| text.clone()));
@@ -926,7 +935,7 @@ mod tests {
 
     impl Board {
         fn new() -> Self {
-            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new() }, taproot: false, shown: Vec::new() }
+            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new(), rests: Vec::new() }, taproot: false, shown: Vec::new() }
         }
 
         fn ask(&mut self, command: u64, id: Option<u64>, total: Option<u64>, data: &[u8], parts: &[Vec<u8>]) -> Reply {
@@ -1219,6 +1228,8 @@ mod tests {
         boards[0].finger.lights.clear();
         let ca = tag(0, &boards[0].ok(S1, b"hello", &[]).bytes);
         assert_eq!(boards[0].finger.lights, [LIGHT_AMBER, LIGHT_GREEN]);
+        // green is news: the light is told to be blue again five seconds later
+        assert_eq!(boards[0].finger.rests, [(LIGHT_BLUE, LIGHT_NEWS)]);
         let cb = tag(1, &boards[1].ok(S1, b"hello", &[]).bytes);
         let package = boards[0].ok(PACKAGE, b"hello", &[ca, cb]).bytes;
         boards[0].ok(S2, &package, &[]);
