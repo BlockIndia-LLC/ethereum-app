@@ -167,6 +167,14 @@
     <p class="note">Ethereum is not ruled out. An Ethereum account can be a smart contract with its own rules, and such a contract can be made to accept a Schnorr signature. The same boards could then control it. That is not built.</p>
   </section>
 
+  <section id="next">
+    <h2>What could come next <span class="tag">not built</span></h2>
+    <p>Today a lost share cannot be replaced: the key keeps working with the two shares that are left, but there is no way back to three. Two features would change that.</p>
+    <p class="note"><b>Replace a lost share.</b> The two holders that are left help a new board to a share of the same key. The whole key is still never in one place, and the Bitcoin address and the Nostr account stay as they are. This does not cancel the lost share: a board that was stolen, not broken, still holds one.</p>
+    <p class="note"><b>Renew all shares.</b> Every holder gets a new share of the same key, and the old shares stop working. That is what makes a stolen board's share useless, again with the same key and address.</p>
+    <p class="note">Both are in the FROST library this signer already uses, so neither needs new cryptography. Neither has been tried here, in code or on a board.</p>
+  </section>
+
   <section>
     <h2>Try it without boards</h2>
     <p>Three parties that all run in this page make a key and sign, with the same code the boards run. Nothing is stored.</p>
