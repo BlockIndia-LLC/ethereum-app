@@ -48,21 +48,20 @@ pub struct Touch {
     /// disturbing the pad's.
     screen: crate::screen::Screen,
     /// A status light on pad PB5, if this build has one and it started.
-    #[cfg(all(feature = "light", not(feature = "screen")))]
-    light: Option<bio_lib::ws2812::Ws2812>,
+    #[cfg(feature = "light")]
+    light: Option<crate::light::Light>,
 }
 
-/// The status light, on BIO pin 5 (pad PB5). `SetOnly`: the touch pad's pin stays mapped.
-#[cfg(all(target_os = "xous", feature = "light", not(feature = "screen")))]
-fn start_light() -> Option<bio_lib::ws2812::Ws2812> {
-    use bao1x_api::bio::IoConfigMode;
-    match bio_lib::ws2812::Ws2812::new(bio_lib::ws2812::LedVariant::B, arbitrary_int::u5::new(5), Some(IoConfigMode::SetOnly)) {
+/// The status light, if it starts. A board without one works as before.
+#[cfg(all(target_os = "xous", feature = "light"))]
+fn start_light() -> Option<crate::light::Light> {
+    match crate::light::Light::new() {
         Ok(light) => {
             log::info!("status light on pad PB5 (BIO pin 5)");
             Some(light)
         }
         Err(e) => {
-            log::error!("no status light: {e:?}");
+            log::error!("no status light: {e}");
             None
         }
     }
@@ -85,7 +84,7 @@ impl Touch {
                     pad: Some(pad),
                     why_not: String::new(),
                     screen: crate::screen::Screen::new(),
-                    #[cfg(all(feature = "light", not(feature = "screen")))]
+                    #[cfg(feature = "light")]
                     light: start_light(),
                 }
             }
@@ -95,7 +94,7 @@ impl Touch {
                     pad: None,
                     why_not: format!("{e:?}"),
                     screen: crate::screen::Screen::new(),
-                    #[cfg(all(feature = "light", not(feature = "screen")))]
+                    #[cfg(feature = "light")]
                     light: start_light(),
                 }
             }
@@ -115,10 +114,12 @@ impl Confirm for Touch {
         self.screen.show(&lines)
     }
 
-    #[cfg(all(feature = "light", not(feature = "screen")))]
-    fn light(&mut self, (r, g, b): (u8, u8, u8)) {
+    #[cfg(feature = "light")]
+    fn light(&mut self, rgb: (u8, u8, u8)) {
         if let Some(light) = &mut self.light {
-            light.send(&[bio_lib::ws2812::rgb_to_u32(r, g, b)]);
+            if let Err(e) = light.set(rgb) {
+                log::error!("status light: {e}");
+            }
         }
     }
 

@@ -16,6 +16,8 @@ pub mod ipc;
 pub mod mpc;
 #[allow(dead_code)] // error codes and helpers the burner doesn't use
 pub mod protocol;
+#[cfg(all(target_os = "xous", feature = "light"))]
+pub mod light;
 pub mod screen;
 pub mod signer;
 pub mod transport;
