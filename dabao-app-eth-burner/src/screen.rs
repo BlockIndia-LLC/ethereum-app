@@ -144,6 +144,19 @@ impl Screen {
         Screen {}
     }
 
+    /// Starts the screen's BIO core, if this build has a screen and it is not started yet.
+    pub fn start(&mut self) {
+        #[cfg(all(target_os = "xous", feature = "screen"))]
+        self.lcd.get_or_insert_with(|| {
+            let lcd = lcd::Lcd::new();
+            match &lcd {
+                Ok(_) => log::info!("screen: ST7789 on a BIO core"),
+                Err(e) => log::error!("no screen, signing is disabled: {e}"),
+            }
+            lcd
+        });
+    }
+
     /// For `status`: whether there is a screen, and if it started.
     pub fn state(&self) -> String {
         #[cfg(all(target_os = "xous", feature = "screen"))]
@@ -163,16 +176,8 @@ impl Screen {
         }
         #[cfg(all(target_os = "xous", feature = "screen"))]
         {
-            // started at the first use
-            let lcd = self.lcd.get_or_insert_with(|| {
-                let lcd = lcd::Lcd::new();
-                match &lcd {
-                    Ok(_) => log::info!("screen: ST7789 on a BIO core"),
-                    Err(e) => log::error!("no screen, signing is disabled: {e}"),
-                }
-                lcd
-            });
-            match lcd {
+            self.start();
+            match self.lcd.as_mut().expect("just started") {
                 Ok(lcd) => lcd.lines(lines),
                 Err(e) => Err(e.clone()),
             }

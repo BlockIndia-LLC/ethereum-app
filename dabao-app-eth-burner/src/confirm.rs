@@ -77,27 +77,36 @@ impl Touch {
     const HITS: u32 = 3;
 
     pub fn new() -> Self {
-        match bio_lib::captouch::Captouch::new(arbitrary_int::u5::new(Self::BIO_PIN), None) {
+        // The touch pad is started last. Its BIO core takes its clock from the pad's pin, and
+        // xous-core's HAL (bio_hw.rs, apply_config) switches that off for cores 1 to 3 whenever a
+        // core with an ordinary clock is set up on core 3: it masks with 0xb0111 where 0b0111 is
+        // meant. Then the pad reads one constant number, touched or not. Nothing is set up after
+        // the pad here, so nothing can switch its clock off.
+        #[cfg(feature = "light")]
+        let light = start_light();
+        let mut screen = crate::screen::Screen::new();
+        screen.start();
+        // `SetOnly`: the light's and the screen's pins stay mapped
+        let pad = bio_lib::captouch::Captouch::new(
+            arbitrary_int::u5::new(Self::BIO_PIN),
+            Some(bao1x_api::bio::IoConfigMode::SetOnly),
+        );
+        let (pad, why_not) = match pad {
             Ok(pad) => {
                 log::info!("touch-to-confirm on pad PB1 (BIO pin {})", Self::BIO_PIN);
-                Touch {
-                    pad: Some(pad),
-                    why_not: String::new(),
-                    screen: crate::screen::Screen::new(),
-                    #[cfg(feature = "light")]
-                    light: start_light(),
-                }
+                (Some(pad), String::new())
             }
             Err(e) => {
                 log::error!("no touch sensor, signing is disabled: {e:?}");
-                Touch {
-                    pad: None,
-                    why_not: format!("{e:?}"),
-                    screen: crate::screen::Screen::new(),
-                    #[cfg(feature = "light")]
-                    light: start_light(),
-                }
+                (None, format!("{e:?}"))
             }
+        };
+        Touch {
+            pad,
+            why_not,
+            screen,
+            #[cfg(feature = "light")]
+            light,
         }
     }
 }
