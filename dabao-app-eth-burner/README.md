@@ -544,6 +544,21 @@ Without boards:
 * A computer that withholds messages can stop a signature. It cannot forge one.
 * The whole thing is new code, not audited. Test networks and test money only.
 
+### What could come next
+
+Two features that are not built. Both are in the FROST library this signer already uses
+(`frost-secp256k1-tr` 2.2, modules `keys::repairable` and `keys::refresh`), so neither needs new
+cryptography, only the requests on the board and the steps on the page.
+
+* **Replace a lost share.** The two holders that are left help a new board to a share of the same
+  key. Each does a small sum and passes sealed numbers on; the whole key is still never in one
+  place. The key, the Bitcoin address and the Nostr account stay as they are. This answers the limit
+  above. It does not cancel the lost share: a board that was stolen, not broken, still holds one.
+* **Renew all shares.** Every holder gets a new share of the same key, and the old shares stop
+  working. This is what makes a stolen board's share useless, again with the same key and address.
+
+Neither has been tried here, in code or on a board.
+
 ## Build and run
 
 With xous-core (branch `dabao-burner`) checked out next to `ethereum-app`, and the Xous toolchain installed
