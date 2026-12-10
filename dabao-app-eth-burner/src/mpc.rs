@@ -594,8 +594,8 @@ fn note_lines(words: &str, share: u8, prompt: &str, rows: usize) -> Vec<ScreenLi
     lines
 }
 
-/// The screen between requests: what just happened.
-fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
+/// The screen between requests: a heading, what this is, and a line or two more.
+fn face(head: &str, colour: u16, more: &str) -> Vec<ScreenLine> {
     let mut lines = wrap(colour, head, COLS);
     lines.push((WHITE, String::new()));
     lines.extend(wrap(WHITE, "Seedless MPC signer", COLS));
@@ -605,20 +605,28 @@ fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
         lines.extend(wrap(CYAN, more, COLS));
     }
     lines.truncate(ROWS);
-    confirm.show(&lines).ok();
-    confirm.light_then(if colour == RED { LIGHT_RED } else { LIGHT_GREEN }, LIGHT_BLUE, LIGHT_NEWS);
+    lines
 }
 
-/// What this board holds, for the screen.
+/// What just happened: on the screen and the light for a few seconds, then both are at rest again.
+fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
+    confirm.show(&face(head, colour, more)).ok();
+    confirm.light(if colour == RED { LIGHT_RED } else { LIGHT_GREEN });
+    confirm.rest_after(LIGHT_NEWS);
+}
+
+/// What this board holds, for the screen. This is also what the board goes back to after a request.
 pub fn ready(slots: &mut dyn Slots, confirm: &mut dyn Confirm) {
-    match load(slots) {
+    let more = match load(slots) {
         Some((key, group, check)) => {
             let share = key.identifier().serialize().last().copied().unwrap_or(0);
-            let more = format!("Share {share} of {}     Check {}", group.verifying_shares().len(), hex(&check));
-            status(confirm, "READY", GREEN, &more)
+            format!("Share {share} of {}     Check {}", group.verifying_shares().len(), hex(&check))
         }
-        None => status(confirm, "READY", GREEN, "No key share yet"),
-    }
+        None => "No key share yet".into(),
+    };
+    let lines = face("READY", GREEN, &more);
+    confirm.rest_is(&lines, LIGHT_BLUE);
+    confirm.show(&lines).ok();
     confirm.light(LIGHT_BLUE);
 }
 
@@ -887,8 +895,10 @@ mod tests {
         screen: Vec<String>,
         /// Every colour the status light was set to.
         lights: Vec<(u8, u8, u8)>,
-        /// What the light was told to go back to, and after how long.
-        rests: Vec<((u8, u8, u8), std::time::Duration)>,
+        /// What the board was told its rest is: the heading and the light's colour.
+        rest: Option<(String, (u8, u8, u8))>,
+        /// Each time it was told to go back to rest, and after how long.
+        rests: Vec<std::time::Duration>,
     }
 
     impl Confirm for Finger {
@@ -896,10 +906,11 @@ mod tests {
 
         fn light(&mut self, rgb: (u8, u8, u8)) { self.lights.push(rgb); }
 
-        fn light_then(&mut self, rgb: (u8, u8, u8), rest: (u8, u8, u8), after: std::time::Duration) {
-            self.light(rgb);
-            self.rests.push((rest, after));
+        fn rest_is(&mut self, lines: &[(u16, String)], rgb: (u8, u8, u8)) {
+            self.rest = Some((lines[0].1.clone(), rgb));
         }
+
+        fn rest_after(&mut self, after: std::time::Duration) { self.rests.push(after); }
 
         fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
             self.screen.extend(lines.iter().map(|(_, text)| text.clone()));
@@ -935,7 +946,7 @@ mod tests {
 
     impl Board {
         fn new() -> Self {
-            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new(), rests: Vec::new() }, taproot: false, shown: Vec::new() }
+            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new(), rest: None, rests: Vec::new() }, taproot: false, shown: Vec::new() }
         }
 
         fn ask(&mut self, command: u64, id: Option<u64>, total: Option<u64>, data: &[u8], parts: &[Vec<u8>]) -> Reply {
@@ -1229,8 +1240,8 @@ mod tests {
         boards[0].finger.rests.clear();
         let ca = tag(0, &boards[0].ok(S1, b"hello", &[]).bytes);
         assert_eq!(boards[0].finger.lights, [LIGHT_AMBER, LIGHT_GREEN]);
-        // green is news: the light is told to be blue again five seconds later
-        assert_eq!(boards[0].finger.rests, [(LIGHT_BLUE, LIGHT_NEWS)]);
+        // green is news: five seconds later the board is to be at rest again
+        assert_eq!(boards[0].finger.rests, [LIGHT_NEWS]);
         let cb = tag(1, &boards[1].ok(S1, b"hello", &[]).bytes);
         let package = boards[0].ok(PACKAGE, b"hello", &[ca, cb]).bytes;
         boards[0].ok(S2, &package, &[]);
@@ -1244,6 +1255,8 @@ mod tests {
         let board = &mut boards[1];
         ready(&mut board.slots, &mut board.finger);
         assert_eq!(boards[1].finger.lights.last(), Some(&LIGHT_BLUE));
+        // and rest is READY on the screen, with the light blue
+        assert_eq!(boards[1].finger.rest, Some(("READY".to_string(), LIGHT_BLUE)));
     }
 
     #[test]

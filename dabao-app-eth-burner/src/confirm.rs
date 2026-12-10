@@ -37,9 +37,11 @@ pub trait Confirm {
     fn rows(&self) -> usize { 10 }
     /// Set the device's status light, if it has one, to this red, green and blue.
     fn light(&mut self, _rgb: (u8, u8, u8)) {}
-    /// Set the light to `rgb` and, unless it is set again first, to `rest` once `after` has passed:
-    /// how a request ended is news for a few seconds, not a state.
-    fn light_then(&mut self, rgb: (u8, u8, u8), _rest: (u8, u8, u8), _after: Duration) { self.light(rgb) }
+    /// What the device shows and the colour of its light when nothing is asked of it.
+    fn rest_is(&mut self, _lines: &[(u16, String)], _rgb: (u8, u8, u8)) {}
+    /// Once `after` has passed, unless something else is shown or the light set first, go back to
+    /// what `rest_is` gave: how a request ended is news for a few seconds, not a state.
+    fn rest_after(&mut self, _after: Duration) {}
     fn timeout(&self) -> Duration;
     fn confirm(&mut self) -> Decision;
     /// Development aid: what the sensor reads over the next half second, as
@@ -54,13 +56,16 @@ pub struct Touch {
     why_not: String,
     /// After the pad: the screen adds its pins to the BIO mapping without
     /// disturbing the pad's.
-    screen: crate::screen::Screen,
+    screen: std::sync::Arc<std::sync::Mutex<SendScreen>>,
+    /// Counts the times something was shown or the light set: going back to rest gives way to
+    /// anything newer.
+    changes: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// What to go back to: see `rest_is`.
+    rest: Vec<(u16, String)>,
+    rest_rgb: (u8, u8, u8),
     /// A status light on pad PB5, if this build has one and it started.
     #[cfg(feature = "light")]
     light: Option<std::sync::Arc<std::sync::Mutex<SendLight>>>,
-    /// Counts the times the light was set: a colour waiting for its turn gives way to a newer one.
-    #[cfg(feature = "light")]
-    light_sets: std::sync::Arc<std::sync::atomic::AtomicU32>,
     #[cfg(feature = "buttons")]
     buttons: crate::buttons::Buttons,
     /// What was last shown, in full, and the first body line on the screen now.
@@ -69,6 +74,13 @@ pub struct Touch {
     #[cfg(feature = "buttons")]
     top: usize,
 }
+
+/// The screen, for the thread that puts it back to rest.
+#[cfg(target_os = "xous")]
+struct SendScreen(crate::screen::Screen);
+// Safety: the screen's registers are its own FIFOs', and every use of them is behind the mutex.
+#[cfg(target_os = "xous")]
+unsafe impl Send for SendScreen {}
 
 /// The light, for the thread that sets it back to its resting colour.
 #[cfg(all(target_os = "xous", feature = "light"))]
@@ -129,11 +141,12 @@ impl Touch {
         Touch {
             pad,
             why_not,
-            screen,
+            screen: std::sync::Arc::new(std::sync::Mutex::new(SendScreen(screen))),
+            changes: Default::default(),
+            rest: Vec::new(),
+            rest_rgb: (0, 0, 0),
             #[cfg(feature = "light")]
             light,
-            #[cfg(feature = "light")]
-            light_sets: Default::default(),
             #[cfg(feature = "buttons")]
             buttons: crate::buttons::Buttons::new(),
             #[cfg(feature = "buttons")]
@@ -175,7 +188,7 @@ impl Touch {
             }
             lines
         };
-        self.screen.show(&lines)
+        self.screen.lock().unwrap().0.show(&lines)
     }
 }
 
@@ -191,7 +204,8 @@ impl Confirm for Touch {
     fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
         let lines: Vec<crate::screen::Line> =
             lines.iter().map(|(colour, text)| crate::screen::Line { colour: *colour, text: text.clone() }).collect();
-        self.screen.show(&lines)
+        self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.screen.lock().unwrap().0.show(&lines)
     }
 
     #[cfg(feature = "buttons")]
@@ -205,6 +219,7 @@ impl Confirm for Touch {
 
     #[cfg(feature = "buttons")]
     fn show(&mut self, lines: &[(u16, String)]) -> Result<(), String> {
+        self.changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.shown = lines.to_vec();
         self.top = 0;
         self.draw()
@@ -213,7 +228,7 @@ impl Confirm for Touch {
     #[cfg(feature = "light")]
     fn light(&mut self, rgb: (u8, u8, u8)) {
         use std::sync::atomic::Ordering;
-        self.light_sets.fetch_add(1, Ordering::SeqCst);
+        self.changes.fetch_add(1, Ordering::SeqCst);
         if let Some(light) = &self.light {
             if let Err(e) = light.lock().unwrap().0.set(rgb) {
                 log::error!("status light: {e}");
@@ -221,18 +236,38 @@ impl Confirm for Touch {
         }
     }
 
-    #[cfg(feature = "light")]
-    fn light_then(&mut self, rgb: (u8, u8, u8), rest: (u8, u8, u8), after: Duration) {
+    fn rest_is(&mut self, lines: &[(u16, String)], rgb: (u8, u8, u8)) {
+        self.rest = lines.to_vec();
+        self.rest_rgb = rgb;
+    }
+
+    fn rest_after(&mut self, after: Duration) {
         use std::sync::atomic::Ordering;
-        self.light(rgb);
-        let Some(light) = self.light.clone() else { return };
-        let (sets, mine) = (self.light_sets.clone(), self.light_sets.load(Ordering::SeqCst));
+        if self.rest.is_empty() {
+            return;
+        }
+        let lines: Vec<crate::screen::Line> =
+            self.rest.iter().map(|(colour, text)| crate::screen::Line { colour: *colour, text: text.clone() }).collect();
+        let screen = self.screen.clone();
+        let (changes, mine) = (self.changes.clone(), self.changes.load(Ordering::SeqCst));
+        #[cfg(feature = "light")]
+        let (light, rgb) = (self.light.clone(), self.rest_rgb);
         std::thread::spawn(move || {
             std::thread::sleep(after);
-            // the lock first: a newer colour is either counted by now, or comes after this one
-            let mut light = light.lock().unwrap();
-            if sets.load(Ordering::SeqCst) == mine {
-                light.0.set(rest).ok();
+            {
+                // the lock first: anything newer is either counted by now, or is drawn after this
+                let mut screen = screen.lock().unwrap();
+                if changes.load(Ordering::SeqCst) != mine {
+                    return;
+                }
+                screen.0.show(&lines).ok();
+            }
+            #[cfg(feature = "light")]
+            if let Some(light) = light {
+                let mut light = light.lock().unwrap();
+                if changes.load(Ordering::SeqCst) == mine {
+                    light.0.set(rgb).ok();
+                }
             }
         });
     }
