@@ -546,9 +546,10 @@ Without boards:
 
 ### What could come next
 
-Two features that are not built. Both are in the FROST library this signer already uses
-(`frost-secp256k1-tr` 2.2, modules `keys::repairable` and `keys::refresh`), so neither needs new
-cryptography, only the requests on the board and the steps on the page.
+Three features that are not built. The first two are in the FROST library this signer already uses
+(`frost-secp256k1-tr` 2.2, modules `keys::repairable` and `keys::refresh`). The third uses key
+creation and signing as they are. So none needs new cryptography, only the requests on the board
+and the steps on the page.
 
 * **Replace a lost share.** The two holders that are left help a new board to a share of the same
   key. Each does a small sum and passes sealed numbers on; the whole key is still never in one
@@ -556,8 +557,16 @@ cryptography, only the requests on the board and the steps on the page.
   above. It does not cancel the lost share: a board that was stolen, not broken, still holds one.
 * **Renew all shares.** Every holder gets a new share of the same key, and the old shares stop
   working. This is what makes a stolen board's share useless, again with the same key and address.
+* **Rotate the key.** The holders create a new shared key while the boards still hold the current
+  one. Two shares sign one payment that moves every coin to the new key's address, and only when
+  that is confirmed do the boards drop the old share. A key then holds money for a short time only.
+  A board has the room: one share takes 21 of the 1,536 storage slots it offers to applications.
+  Today it keeps one share, and a new key is written over it. Two things this does not do. The
+  Nostr account is the key, so the account does not follow a rotation. And a Taproot address shows
+  its public key from the moment coins arrive, not only when they are spent: rotating shortens the
+  time one exposed key holds money, it does not hide the key.
 
-Neither has been tried here, in code or on a board.
+None of the three has been tried here, in code or on a board.
 
 ## Build and run
 
