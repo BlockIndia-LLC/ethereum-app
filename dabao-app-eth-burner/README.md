@@ -195,6 +195,7 @@ touched, with its key out of reach of the part that faces the computer (see the 
 | 6 | **The same key as a Nostr account**: two shares sign a public note. Dec 9 | The two boards signed a note, a touch on each, and both relays took it: [`22f1cfd0…`](https://njump.me/note1ytcul58ycnc0jrj96mu36tt6y5kddz2nqyrkre28ksu0jh8umfwq6j5qqh). Read back from a relay, its id and signature check | One key used two ways: the account and the Bitcoin address can be linked, and the same shares control both |
 | 7 | **The board shows what it signs**, on a small display, before the touch. Branch [`mpc-screen`](https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-screen), firmware 0.11.0, Dec 9 | On the board with the display: a text, a Nostr note and a Signet payment each read on the display, then signed with the other board. The payment: [`3682f1d1…`](https://blockstream.info/signet/tx/3682f1d18d2b850b20fa27233e62fca14dd9228b3d1218d3951de238e30fb696) | One display between two boards: the other board still signs unseen. Refusals are tested in code, not yet on the board |
 | 8 | **A status light**: one RGB light says what the board is doing. Branch [`mpc-light`](https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-light), firmware 0.12.1, Dec 10 | On the board with the display: blue when idle, amber while it waits for a touch, green after one, red after none. Display, light and touch pad each run on their own BIO core | Tested on one board. The colours say that something is asked and how it ended, not what is asked: that is the display's job |
+| 9 | **Buttons**: green approves, red refuses, the joystick scrolls. Branch [`mpc-buttons`](https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-buttons), firmware 0.13.0, Dec 10 | On the board with the display: a request refused with red, one approved with green and no touch, and a text longer than the display scrolled to its end before green would approve | One board has the buttons. A payment longer than the display has not been tried on the board |
 
 Between steps 4 and 5 the page went public (Dec 6): it is served from
 <https://dabao.blocksindia.com/mpc.html>, the firmware has a release, and the page checks a download
@@ -416,6 +417,51 @@ cargo build --release --target riscv32imac-unknown-xous-elf --features board-dab
 
 With both, the two programs are 754,432 bytes.
 
+### Buttons: yes, no, and read to the end
+
+Firmware 0.13.0, built with the `buttons` feature, reads four of the display's controls. The colours
+are those of [wedgie](https://wedgie.dev/), which uses the same display: green is yes, red is no.
+
+| Control | What it does |
+|---|---|
+| Green button (A) | Approves |
+| Red button (Y) | Refuses at once: REFUSED on the display, the light red, no 15 second wait |
+| Joystick down, up | Moves a request that is longer than the display by one line |
+| Touch pad | Approves, as on a board without buttons |
+
+Three rules:
+
+* **Read to the end.** A request longer than the display's ten lines keeps its last line, the
+  prompt, for the end. Until then the bottom line reads "Joystick down: more", and neither green nor
+  the touch pad approves.
+* **A button that is held down does nothing.** A button counts once the board has seen it up after the
+  request arrived, and then down for two readings. A shorted wire approves nothing.
+* **Scrolling starts the 15 seconds again.**
+
+With buttons a request may be 40 lines. A note is shown whole where it was cut to six lines, and a
+payment with more lines than the display is scrolled where it was refused.
+
+A button joins its pin to ground while it is pressed. The pads' own pull-ups hold them high, so there
+are no other parts, and a button that is not wired reads as not pressed. Four more wires, from the
+display to the Dabao. The display's holes are counted from its USB end, on the strip marked 1 or the
+strip marked 40:
+
+| Control | Display hole | Pico pin | Dabao pad |
+|---|---|---|---|
+| Green button (A, GP15) | 20 on the "1" strip | 20 | PB2 |
+| Red button (Y, GP21) | 14 on the "40" strip | 27 | PB3 |
+| Joystick up (GP2) | 4 on the "1" strip | 4 | PB4 |
+| Joystick down (GP18) | 17 on the "40" strip | 24 | PC3 |
+
+A Dabao has the Pico's outline but no pins 17 to 24, so the display cannot simply be plugged on: the
+green button and joystick down sit on pins it does not have.
+
+```sh
+cargo build --release --target riscv32imac-unknown-xous-elf --features board-dabao,bao1x,mpc-only,screen,light,buttons
+```
+
+The two programs are then 758,528 bytes.
+
 ### Tested
 
 On two Dabao boards, from a Windows PC:
@@ -450,6 +496,10 @@ On two Dabao boards, from a Windows PC:
   asked: amber, the text on the display, a touch, green, and the signature was accepted. Asked again
   and not touched: red after the 15 seconds, and NOT APPROVED on the display. The pad rests at 83 and
   a finger reads 100 to 400. The build with the light alone has not been run on a board.
+* The buttons (Dec 10), on the same board with firmware 0.13.0 and a new key. First with no button
+  wired: the board worked as before. Red: REFUSED on the display at once and the light red. Green: a
+  text signed with no touch on the pad, and the signature accepted. A text of 240 letters: green did
+  nothing until the joystick had brought the last line onto the display, then it signed.
   Not tried on the board: a request left to time out, and the refusals (other words than the ones
   signed, a payment that does not fit); those run in the unit tests. A payment to another address
   has only been laid out in the unit tests: the page does not make one.

@@ -11,7 +11,7 @@
 //! | joystick down (GP18)       | PC3   |
 
 use bao1x_api::iox::IoxHal;
-use bao1x_api::{IoGpio, IoSetup, IoxDir, IoxEnable, IoxFunction, IoxPort, IoxValue};
+use bao1x_api::{IoSetup, IoxDir, IoxEnable, IoxFunction, IoxPort, IoxValue};
 
 const GREEN: (IoxPort, u8) = (IoxPort::PB, 2);
 const RED: (IoxPort, u8) = (IoxPort::PB, 3);
