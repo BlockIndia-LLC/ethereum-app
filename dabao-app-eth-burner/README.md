@@ -387,6 +387,10 @@ single WS2812B) from a BIO core. It works with or without the display.
 | Green | done: approved, signed or stored |
 | Red | not approved, or something failed |
 
+Green and red last five seconds, then the light is blue again (firmware 0.13.1). A light still
+green from an hour ago would look like something just approved. If a new request comes within the
+five seconds, the light goes amber and stays amber.
+
 | Light | Dabao pad |
 |---|---|
 | + | 3V3 |
@@ -503,6 +507,10 @@ On two Dabao boards, from a Windows PC:
   Not tried on the board: a request left to time out, and the refusals (other words than the ones
   signed, a payment that does not fit); those run in the unit tests. A payment to another address
   has only been laid out in the unit tests: the page does not make one.
+* The light going back to blue (Dec 10), on the same board with firmware 0.13.1. The share was
+  still there. Green after an approval, red after a refusal, and each time blue again about five
+  seconds later. Not tried on the board: a new request inside the five seconds; that runs in the
+  unit tests.
 
 Without boards:
 
