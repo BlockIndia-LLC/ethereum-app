@@ -159,6 +159,14 @@
     <p class="note">The check compares each file's fingerprint (SHA-256) with the published one, inside your browser; the files are not sent anywhere. It shows that your download is the published file, not that the file matches the source: these builds cannot be reproduced byte for byte yet.</p>
   </section>
 
+  <section id="why-bitcoin">
+    <h2>Why Bitcoin, and not Ethereum?</h2>
+    <p>This project began as an Ethereum signer. The shared key went to Bitcoin because of the kind of signature each network accepts.</p>
+    <p class="note">An ordinary Ethereum account accepts one kind of signature only, called ECDSA. Bitcoin Taproot and Nostr accept another kind, called Schnorr. The method used here to split a key (FROST) makes Schnorr signatures. So Bitcoin and Nostr take them as they are, and an ordinary Ethereum account does not.</p>
+    <p class="note">A key can be split for ECDSA too, but that takes more rounds between the signers and much heavier mathematics, with more places to go wrong. Schnorr splits simply: simply enough to run on a small open chip, and to be checked there.</p>
+    <p class="note">Ethereum is not ruled out. An Ethereum account can be a smart contract with its own rules, and such a contract can be made to accept a Schnorr signature. The same boards could then control it. That is not built.</p>
+  </section>
+
   <section>
     <h2>Try it without boards</h2>
     <p>Three parties that all run in this page make a key and sign, with the same code the boards run. Nothing is stored.</p>
