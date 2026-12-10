@@ -1220,7 +1220,8 @@ mod tests {
         assert_ne!(boards[1].ask(S1, None, None, b"hello", &[]).status, 0);
         assert_eq!(boards[1].finger.lights, [LIGHT_AMBER, LIGHT_RED]);
         // idle
-        ready(&mut boards[1].slots, &mut boards[1].finger);
+        let board = &mut boards[1];
+        ready(&mut board.slots, &mut board.finger);
         assert_eq!(boards[1].finger.lights.last(), Some(&LIGHT_BLUE));
     }
 
