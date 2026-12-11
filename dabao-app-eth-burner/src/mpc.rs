@@ -679,7 +679,7 @@ pub fn ready(slots: &mut dyn Slots, confirm: &mut dyn Confirm) {
             let share = key.identifier().serialize().last().copied().unwrap_or(0);
             let holds = format!("Share {share} of {}", group.verifying_shares().len());
             // each part on a line of its own
-            let mut more = format!("{holds:<COLS$}{:<COLS$}", format!("Check {}", hex(&check)));
+            let mut more = format!("{holds:<COLS$}{:<COLS$}{:<COLS$}", "Setup check:", hex(&check));
             if load(slots, Which::Next).is_some() {
                 more.push_str("Next key stored");
             }
@@ -1221,8 +1221,9 @@ mod tests {
         board.finger.screen.clear();
         ready(&mut board.slots, &mut board.finger);
         assert_eq!(board.finger.screen[5].trim_end(), "Share 1 of 2");
-        assert_eq!(board.finger.screen[6][..6], *"Check ");
-        assert_eq!(board.finger.screen[7], "Next key stored");
+        assert_eq!(board.finger.screen[6].trim_end(), "Setup check:");
+        assert_eq!(board.finger.screen[7].trim_end().len(), 16);
+        assert_eq!(board.finger.screen[8], "Next key stored");
         // the next key is asked for by name: it signs too, and the screen says which key it is
         use_next(&mut boards, true);
         let status = boards[0].ok(STATUS, &[], &[]);
