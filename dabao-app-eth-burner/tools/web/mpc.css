@@ -132,8 +132,8 @@ h2.group { margin: 30px 2px 10px; font-size: 14px; letter-spacing: .08em; text-t
 .stage-go button { margin: 0; font-size: 15px; padding: 9px 18px; min-width: 190px; }
 .stage-go button.quiet { min-width: 140px; }
 .stage-go button.on { background: var(--panel); border-style: dashed; }
-.stage-caption { margin: 0 0 8px; font-size: 16px; min-height: 54px; }
-.stage-caption.yes { color: var(--ok); font-weight: 700; font-size: 18px; }
+.stage-caption { margin: 0 0 8px; font-size: 19px; font-weight: 600; min-height: 58px; text-align: center; }
+.stage-caption.yes { color: var(--ok); font-weight: 700; }
 .stage-caption.no { color: var(--bad); font-weight: 700; }
 .pic { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto 8px; font-family: inherit; }
 .pic text { text-anchor: middle; fill: var(--text); }
@@ -152,12 +152,12 @@ h2.group { margin: 30px 2px 10px; font-size: 14px; letter-spacing: .08em; text-t
 .pic .win-t { fill: var(--muted); }
 .pic .dev { transition: opacity .3s; }
 .pic .dev.on .pcb, .pic .dev.on .win { stroke: var(--accent); stroke-width: 4; }
-.pic .dev.on .pad { fill: #fff; animation: pulse 1s ease-in-out infinite; }
 .pic .dev.refused .pcb, .pic .dev.refused .win { stroke: var(--bad); stroke-width: 4; }
 .pic .dev.refused { animation: shake .5s; }
-.pic .wire { stroke: var(--line); stroke-width: 3; stroke-dasharray: 2 8; stroke-linecap: round; }
-.pic .wire.on { stroke: var(--accent); stroke-dasharray: 10 8; animation: flow .6s linear infinite; }
-.pic .wire.bad { stroke: var(--bad); stroke-dasharray: 10 8; }
+.pic .wire { stroke: transparent; stroke-width: 4; stroke-linecap: round; transition: stroke .4s; }
+.pic .wire.on { stroke: var(--accent); }
+.pic .wire.bad { stroke: var(--bad); }
+.pic .doc { transition: opacity .4s; } .pic .doc.hide { opacity: 0; }
 .pic .doc rect { fill: var(--panel); stroke: var(--line); stroke-width: 2; }
 .pic .doc-title { font-size: 14px; font-weight: 700; }
 .pic .doc-state { font-size: 13.5px; fill: var(--muted); }
@@ -171,7 +171,7 @@ h2.group { margin: 30px 2px 10px; font-size: 14px; letter-spacing: .08em; text-t
 .pic .piece.fresh rect { fill: var(--ok); stroke: var(--ok); } .pic .piece.fresh text { fill: var(--bg); }
 .pic .piece.pop { animation: pop .45s ease-out; }
 .pic .piece.gone { opacity: 0; transform: scale(.5); transition: opacity .9s, transform .9s; }
-.outcome { min-height: 156px; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
+.outcome { min-height: 46px; align-items: center; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
 .res { padding: 3px 0 3px 26px; position: relative; overflow-wrap: anywhere; animation: pop .35s ease-out; }
 .res::before { position: absolute; left: 2px; font-weight: 700; }
 .res.yes::before { content: "\2713"; color: var(--ok); }
