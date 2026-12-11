@@ -1339,7 +1339,7 @@ async function postNote() {
 const SCENES = ["Make the key", "Two sign", "One can't", "Change the key"];
 const CAST = ["Board 1", "Board 2", "This browser"];
 const BAD_LINE = /NOT VALID|NOT HELD|ACCEPTED|SIGNED \(wrong\)|: NO\.|FAILED|stopped/;
-const NO_KEY = "Two boards and this browser are about to share one key.";
+const NO_KEY = "Two boards and this browser. There is no key yet.";
 
 const SVG = "http://www.w3.org/2000/svg";
 function sv(name, attrs = {}, text) {
@@ -1370,7 +1370,7 @@ function drawDemo({ shares = [], signers = [], refused = false, paper = null } =
     (shares[n] ?? []).forEach((kind, k) => {
       const p = sv("g", { transform: `translate(${n < 2 ? 74 : 41},${(shares[n].length > 1 ? 30 : 46) + k * 36})`, class: `piece ${kind === "old" ? `s${n + 1}` : kind}` });
       p.append(sv("rect", { width: 118, height: 30, rx: 15 }), sv("circle", { class: "bow", cx: 18, cy: 15, r: 5.5 }), sv("path", { class: "bit", d: "M23.5 15h13M32 15v5M36.5 15v4" }),
-        sv("text", { x: 76, y: 20 }, kind === "old" ? `share ${n + 1}` : kind === "next" ? "next share" : "new share"));
+        sv("text", { x: 76, y: 20 }, kind === "old" ? `share ${n + 1}` : kind === "next" ? "new share" : "new share"));
       g.append(p);
     });
     svg.append(sv("text", { class: "dev-name", x: cx, y: top - 12 }, CAST[n]), g);
@@ -1392,21 +1392,15 @@ async function runDemo() {
   const ok = kind => events.some(e => e.kind === kind) && events.filter(e => e.kind === kind).every(e => e.ok !== false);
   const fine = [ok("key"), ok("pair") && ok("address") && !events.some(e => e.kind === "pair" && e.changed), ok("alone") && ok("unasked"), ok("next") && ok("both") && ok("switch") && ok("again") && ok("end")];
   const all = k => [[k], [k], [k]], msg = ["A message", "not signed yet"], done = ["A message", "signed ✓", "yes"];
-  // [scene, the sentence, the picture, true if this is what the scene showed]
+  // [scene, the sentence, the picture, true if this is what the scene showed, true if it is a refusal]
   const steps = [
-    [1, "Three parties: two boards and this browser. There is no key yet.", {}],
-    [1, "Together they make a key. Each ends up with one share of it.", { shares: all("old") }],
-    [1, "Three shares exist. The whole key never did.", { shares: all("old"), paper: ["The whole key", "was never put together", "ghost"] }, true],
-    [2, "Here is a message that needs a signature.", { shares: all("old"), paper: msg }],
-    [2, "Board 1 and Board 2 each approve. Each uses only its own share.", { shares: all("old"), paper: msg, signers: [0, 1] }],
-    [2, "Signed. Anyone can check that the signature is valid.", { shares: all("old"), paper: done, signers: [0, 1] }],
-    [2, "Board 2 and this browser can sign too. Any two shares will do.", { shares: all("old"), paper: done, signers: [1, 2] }, true],
-    [3, "Now Board 1 tries to sign on its own.", { shares: all("old"), paper: msg, signers: [0] }],
-    [3, "Refused. One share alone can do nothing.", { shares: all("old"), paper: ["A message", "not signed ✗", "no"], signers: [0], refused: true }, true],
-    [4, "After long use, a key can be replaced by a fresh one.", { shares: all("old") }],
-    [4, "Each party gets a share of the next key, beside its old share.", { shares: [["old", "next"], ["old", "next"], ["old", "next"]] }],
-    [4, "Then each one erases its old share.", { shares: all("next") }],
-    [4, "The new key is in use. Neither key was ever in one place.", { shares: all("new") }, true],
+    [1, "Two boards and this browser make a key together. Each keeps one share of it.", { shares: all("old") }],
+    [1, "The whole key was never in one place. There is nothing to write down, and nothing to steal.", { shares: all("old"), paper: ["The whole key", "was never put together", "ghost"] }, true],
+    [2, "A message needs a signature. Board 1 and Board 2 both approve.", { shares: all("old"), paper: msg, signers: [0, 1] }],
+    [2, "Signed. Any two of the three can do this.", { shares: all("old"), paper: done, signers: [0, 1] }, true],
+    [3, "Board 1 tries to sign alone. Refused: one share is not enough.", { shares: all("old"), paper: ["A message", "not signed ✗", "no"], signers: [0], refused: true }, true, true],
+    [4, "To replace an old key, each one gets a share of a new key, beside its old share.", { shares: [["old", "next"], ["old", "next"], ["old", "next"]] }],
+    [4, "Each one erases its old share. The new key is now in use.", { shares: all("new") }, true],
   ].filter(([n]) => n === 1 || fine.slice(0, n - 1).every(Boolean));   // a scene that failed is the last one shown
   demoAt = { steps, lines, fine, i: 0 };
   showDemo();
@@ -1424,10 +1418,10 @@ function showDemo() {
     $("demo-count").textContent = "";
     return;
   }
-  const { steps, lines, fine, i } = demoAt, [scene, words, picture, shows] = steps[i], last = i === steps.length - 1;
+  const { steps, lines, fine, i } = demoAt, [scene, words, picture, shows, refusal] = steps[i], last = i === steps.length - 1;
   drawDemo(picture);
   const good = fine[scene - 1];
-  caption.className = `stage-caption${shows ? (good ? " yes" : " no") : ""}`;
+  caption.className = `stage-caption${shows ? (good && !refusal ? " yes" : " no") : ""}`;
   caption.textContent = shows && !good ? "A check failed in this scene. Open the technical details below." : words + (last && shows && good && scene === 4 ? " All checks passed." : "");
   tabs.forEach((t, k) => { t.className = k < scene - 1 || (k === scene - 1 && shows) ? (fine[k] ? "done" : "fail") : k === scene - 1 ? "now" : ""; });
   list.textContent = "";
