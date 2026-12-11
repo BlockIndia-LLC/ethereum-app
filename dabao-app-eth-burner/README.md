@@ -571,7 +571,7 @@ What is checked, and what is not:
   share read back as zeros.
 * `node tools/web/test/rotate.test.mjs` runs the page's three-party demo with the browser build of
   the board's code: next key created, both keys sign for themselves only, change, old shares gone.
-  The same demo runs from the page's "Run the demo" button.
+  The same demo runs from the page's "Run the three-party demo" button.
 * Board Green runs 0.14.0, kept its share through the update, and answers "holds no next share".
 * **Not done:** storing a next key on a real board, the four parts with two boards, and moving
   real test coins. All parties must be at one computer; a signer in another place can't take part.
