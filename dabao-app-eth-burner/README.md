@@ -257,7 +257,7 @@ number of parties and 5 is `1` for a Taproot signature.
 * **On the board**, inside the approver process, behind the same touch as the Ethereum signer. Build
   with the feature `mpc-only`: it leaves out Ethereum signing with the board's own key, because both
   together do not fit the Dabao's application area (892,928 bytes).
-* **In the browser**, as WebAssembly (`mpc-wasm/`, 276 KB, no bindings generator). This is the page's
+* **In the browser**, as WebAssembly (`mpc-wasm/`, 296 KB, no bindings generator). This is the page's
   own share. It is kept in the browser's storage for the site, which is **not** sealed like a board's
   share: clearing the site's data deletes it, and anything that can run script on that site can read it.
 * **On a computer**, as `mpc-party`, for tests only: it keeps its share in a plain file and approves by
@@ -544,12 +544,43 @@ Without boards:
 * A computer that withholds messages can stop a signature. It cannot forge one.
 * The whole thing is new code, not audited. Test networks and test money only.
 
+### Changing to a new key (firmware 0.14.0, not yet proven on two boards)
+
+A key that has held money for a long time can be replaced by a fresh one. Neither key is ever in
+one place. From firmware 0.14.0 a board keeps two shares side by side: the one in use, and a
+"next" one. Step 6 of the page does it in four parts:
+
+1. **Create the next key.** Every party stores a share of a new key beside the one in use
+   (`KEYGEN` with `11: 1`). The key in use still signs.
+2. **Test it.** Two parties sign a message with their next shares. The display says
+   "With the NEXT key". A board touched for one key refuses to sign with the other.
+3. **Move the coins.** The key in use signs a payment from its address to the next key's address,
+   once per coin, up to 8 coins at a time. The display reads the amount as going to
+   "this board's next key", because the board worked the address out itself.
+4. **Use the next key.** Each board shows USE THE NEXT KEY and the next setup check, and after a
+   touch switches with one write and erases the old share (command 24).
+
+A board has the room: one share takes 21 of the 1,536 storage slots it offers to applications.
+Two things this does not do. The Nostr account is the key, so the account does not follow. And a
+Taproot address shows its public key from the moment coins arrive, not only when they are spent:
+changing keys shortens the time one exposed key holds money, it does not hide the key.
+
+What is checked, and what is not:
+
+* 30 unit tests of the board's code pass, among them a change done twice in a row and the old
+  share read back as zeros.
+* `node tools/web/test/rotate.test.mjs` runs the page's three-party demo with the browser build of
+  the board's code: next key created, both keys sign for themselves only, change, old shares gone.
+  The same demo runs from the page's "Run the demo" button.
+* Board Green runs 0.14.0, kept its share through the update, and answers "holds no next share".
+* **Not done:** storing a next key on a real board, the four parts with two boards, and moving
+  real test coins. All parties must be at one computer; a signer in another place can't take part.
+
 ### What could come next
 
-Three features that are not built. The first two are in the FROST library this signer already uses
-(`frost-secp256k1-tr` 2.2, modules `keys::repairable` and `keys::refresh`). The third uses key
-creation and signing as they are. So none needs new cryptography, only the requests on the board
-and the steps on the page.
+Two features that are not built. Both are in the FROST library this signer already uses
+(`frost-secp256k1-tr` 2.2, modules `keys::repairable` and `keys::refresh`), so neither needs new
+cryptography, only the requests on the board and the steps on the page.
 
 * **Replace a lost share.** The two holders that are left help a new board to a share of the same
   key. Each does a small sum and passes sealed numbers on; the whole key is still never in one
@@ -557,16 +588,8 @@ and the steps on the page.
   above. It does not cancel the lost share: a board that was stolen, not broken, still holds one.
 * **Renew all shares.** Every holder gets a new share of the same key, and the old shares stop
   working. This is what makes a stolen board's share useless, again with the same key and address.
-* **Rotate the key.** The holders create a new shared key while the boards still hold the current
-  one. Two shares sign one payment that moves every coin to the new key's address, and only when
-  that is confirmed do the boards drop the old share. A key then holds money for a short time only.
-  A board has the room: one share takes 21 of the 1,536 storage slots it offers to applications.
-  Today it keeps one share, and a new key is written over it. Two things this does not do. The
-  Nostr account is the key, so the account does not follow a rotation. And a Taproot address shows
-  its public key from the moment coins arrive, not only when they are spent: rotating shortens the
-  time one exposed key holds money, it does not hide the key.
 
-None of the three has been tried here, in code or on a board.
+Neither has been tried here, in code or on a board.
 
 ## Build and run
 

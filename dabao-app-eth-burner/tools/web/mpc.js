@@ -216,7 +216,9 @@ async function readStatus(p) {
   // question and answers it as the plain one: `twoKeys` is false for it.
   p.next = null; p.twoKeys = false;
   if (p.kind === "remote") return;
-  const n = await p.ask(request(CMD.STATUS, { next: true })), text = n.get(6) ?? "";
+  let n;
+  try { n = await p.ask(request(CMD.STATUS, { next: true })); } catch (e) { return; }
+  const text = n.get(6) ?? "";
   p.twoKeys = /next share/.test(text);
   const next = /holds next share (\d) of (\d), setup check (\w+)/.exec(text);
   if (next) p.next = { share: Number(next[1]), of: Number(next[2]), check: next[3], key: n.get(8) };
