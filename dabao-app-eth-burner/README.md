@@ -580,6 +580,13 @@ What is checked, and what is not:
   (`tb1pmp7txmw8kjnl3wd3awzfc98mec27e454t40gqqnntzru6kty654qxfkwg7`) to the next key's address
   (`tb1p4rsd85fshk0gheaua5kpn9z0wu0hhzctlxv75chkseu498e7899qfq56ks`), fee 222:
   [5496c10e…ec6deec1](https://mempool.space/testnet4/tx/5496c10e3d38954b2c12cee7f55f0b87a2e1b6a0b14a16d847c86388ec6deec1).
+  Then part 4: each party changed to the next key after a touch. Read from the boards afterwards
+  with `dabao-mpc.ps1 status`, not through the page: both hold shares of
+  `02cf00018ad2201bbacc3dc2b7f5eae743816024ed87fa7fb45490ba94cdfc862c` (setup check
+  `d37709bcd7bf4403`), whose address is the one the coin went to, and both answer "holds no next
+  share". The two boards then signed a message with the new key. Board Black has no display: its
+  owner approved by touch without seeing what the board was asked. Not tried on boards: a change
+  that stops halfway and is finished later, and more than one coin.
 * All parties must be at one computer; a signer in another place can't take part.
 
 ### What could come next
