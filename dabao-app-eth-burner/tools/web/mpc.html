@@ -40,15 +40,16 @@
     <p class="note">The demo needs no boards. Three parties run in this page, with the same code the boards run, and nothing is stored. It runs for real each time, then plays back in four short scenes.</p>
     <div id="demo-stage" class="stage" hidden>
       <ol id="demo-scenes" class="scenes"><li>Make the key</li><li>Two sign</li><li>One can't</li><li>Change the key</li></ol>
-      <p id="demo-caption" class="stage-caption"></p>
-      <div id="demo-cast" class="cast"></div>
-      <div id="demo-outcome" class="outcome"></div>
       <div class="stage-go">
         <button id="b-demo-next" disabled>Next</button>
-        <label class="note"><input type="checkbox" id="demo-auto"> Play all four by itself</label>
+        <button id="b-demo-auto" class="quiet">Play all four</button>
       </div>
+      <p id="demo-caption" class="stage-caption"></p>
+      <svg id="demo-pic" class="pic" viewBox="0 0 720 266" role="img" aria-label="Two boards and this browser, each holding a share, and the message they sign"></svg>
+      <div id="demo-outcome" class="outcome"></div>
+      <p class="note">In this demo the page plays all three parts. With real hardware, Board 1 and Board 2 are Dabao boards, and each owner approves with a touch.</p>
       <details class="more">
-        <summary>Show the details of this scene</summary>
+        <summary>Show the technical details of this scene</summary>
         <ol id="demo-lines" class="checks"></ol>
       </details>
     </div>
