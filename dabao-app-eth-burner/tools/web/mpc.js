@@ -1271,8 +1271,17 @@ async function runDemo() {
 // listed underneath and never fills a slot.
 const LOADER = "395fabaad8d83f76bf9c98c11da07a3bdff8529fc685265268560d61e6758fd7";
 // Two builds are published: one for a board with a display wired to it, one for a board without.
-// The check takes the files of either, and never a mix of the two.
+// The check takes the files of either, and never a mix of the two. The builds before 0.14.0 are
+// still known, so an older download is named for what it is.
 export const BUILDS = [
+  { label: "Seedless Remote MPC signer 0.14.0 (for a board with a display)", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "4495bcac0eb960898e1ba20597f73d38f12d9813cab43de625b8fbac34de4aa9",
+    "apps.uf2": "c8919ee13ba0c03e8a870282355e65538a23303778163a051ca1199f424e9a4a" } },
+  { label: "Seedless Remote MPC signer 0.14.0 (for a board without a display)", files: {
+    "loader.uf2": LOADER,
+    "xous.uf2": "2ec6cd0bdab30cd4e719335a7cbfbf06e5b9c956c4dfa0f2f0310410e1842ed6",
+    "apps.uf2": "d9c1399facb316fc4300fc4434edef0cd589c8ca7687da4cacb37dde501d35a7" } },
   { label: "Seedless Remote MPC signer 0.11.0 (for a board with a display)", files: {
     "loader.uf2": LOADER,
     "xous.uf2": "c12f1c40035278db9902dc15e250f43623ac316f1d150889018da41176805cef",
@@ -1335,7 +1344,7 @@ export async function fwAdd(box, files) {
     const here = ORDER.find(n => BUILDS.some(b => b.files[n] === hash));
     const from = here === "loader.uf2" ? box.fw.build : BUILDS.findIndex(b => b.files[here] === hash);
     if (here && box.fw.build !== undefined && from !== box.fw.build) {
-      box.fw.strays.push(`✗ ${f.name} is the published ${here} of the other build, ${BUILDS[from].label}. Don't mix the two builds: start over with the three files of one.`);
+      box.fw.strays.push(`✗ ${f.name} is the published ${here} of another build, ${BUILDS[from].label}. Don't mix builds: start over with the three files of one.`);
     } else if (here) {
       box.fw.slots[here] = { file: f.name, size: f.size };
       if (from !== undefined) box.fw.build = from;
