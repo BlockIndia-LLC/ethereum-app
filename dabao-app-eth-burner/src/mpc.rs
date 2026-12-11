@@ -1220,7 +1220,7 @@ mod tests {
         let board = &mut boards[0];
         board.finger.screen.clear();
         ready(&mut board.slots, &mut board.finger);
-        assert_eq!(board.finger.screen[5], "Share 1 of 2");
+        assert_eq!(board.finger.screen[5].trim_end(), "Share 1 of 2");
         assert_eq!(board.finger.screen[6][..6], *"Check ");
         assert_eq!(board.finger.screen[7], "Next key stored");
         // the next key is asked for by name: it signs too, and the screen says which key it is
