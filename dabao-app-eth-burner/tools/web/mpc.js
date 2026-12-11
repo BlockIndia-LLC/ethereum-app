@@ -14,7 +14,7 @@ import { Session, newSecret, RELAYS, eventId, bech32, publish } from "./nostr.js
 
 // ---------------------------------------------------------------- constants
 const VID = 0x1d50, PID = 0x6197, USAGE_PAGE = 0xff00, TYPE_CUSTOM = 0x02;
-const CMD = { VERSION: 2, STATUS: 16, K1: 17, K2: 18, K3: 19, S1: 20, S2: 21, PACKAGE: 22, COMBINE: 23 };
+const CMD = { VERSION: 2, STATUS: 16, K1: 17, K2: 18, K3: 19, S1: 20, S2: 21, PACKAGE: 22, COMBINE: 23, USE_NEXT: 24 };
 const ERRORS = { 1: "not approved", 2: "invalid request", 3: "unsupported", 4: "busy", 5: "internal error", 6: "not ready" };
 const TOUCH_MS = 21000;                         // the board waits 15 s for a touch
 // Where this browser keeps its share. "?slot=name" in the address picks a second, separate share on
@@ -60,14 +60,15 @@ export function cborDecode(b, i = 0) {
 }
 
 // The custom-CBOR request {1: command, 2: party number or bytes, 3: [bytes], 4: number of parties,
-// 5: 1 to sign for the key's Taproot output key}.
-function request(command, { id, data, parts, total, taproot, shown } = {}) {
+// 5: 1 to sign for the key's Taproot output key, 11: 1 for the party's next key, not the one in use}.
+function request(command, { id, data, parts, total, taproot, shown, next } = {}) {
   const m = new Map([[1, command]]);
   if (id !== undefined) m.set(2, id); else if (data) m.set(2, data);
   if (parts) m.set(3, parts);
   if (total) m.set(4, total);
   if (taproot) m.set(5, 1);
   if (shown) m.set(10, shown);                  // what `data` is made from, for a board with a display
+  if (next) m.set(11, 1);
   return Uint8Array.from(cborEncode(m));
 }
 
@@ -149,6 +150,8 @@ class Store {
 }
 
 let wasmModule = null;
+// For a test outside a browser: the bytes of mpc.wasm, read from a file.
+export async function useWasm(bytes) { wasmModule = await WebAssembly.compile(bytes); }
 async function loadWasm() {
   if (!wasmModule) {
     const bytes = await (await fetch("mpc.wasm")).arrayBuffer();
@@ -209,13 +212,26 @@ async function readStatus(p) {
   p.check = found ? found[3] : "";
   p.key = found ? m.get(8) : null;
   p.version = (await p.ask(request(CMD.VERSION))).get(5) ?? "";
+  // A next key, held beside the one in use (firmware 0.14.0). Older software does not know the
+  // question and answers it as the plain one: `twoKeys` is false for it.
+  p.next = null; p.twoKeys = false;
+  if (p.kind === "remote") return;
+  const n = await p.ask(request(CMD.STATUS, { next: true })), text = n.get(6) ?? "";
+  p.twoKeys = /next share/.test(text);
+  const next = /holds next share (\d) of (\d), setup check (\w+)/.exec(text);
+  if (next) p.next = { share: Number(next[1]), of: Number(next[2]), check: next[3], key: n.get(8) };
 }
+export { readStatus };
 
 // A new key between `list` (2 or 3 parties); any two will sign. `turn(party, what)` runs just before a
 // party needs its owner (a touch on a board, the click already given for this page).
-export async function keygen(list, turn = () => {}) {
+// With `next`, every party keeps the share it holds and stores the new one beside it.
+export async function keygen(list, turn = () => {}, next = false) {
   const n = list.length;
   if (n < 2 || n > 3) throw new Error("a key is split between 2 or 3 parties");
+  // software that does not know of a next key would write the new share over the one it holds
+  const old = next && list.find(p => !p.twoKeys);
+  if (old) throw new Error(`${old.name} can't hold a next key: it needs firmware 0.14.0. Nothing was changed`);
   const others = i => list.map((_, j) => j).filter(j => j !== i);
   const published = [], sealed = [];
   for (let i = 0; i < n; i++) published.push((await list[i].ask(request(CMD.K1, { id: i + 1, total: n }))).get(8));
@@ -228,7 +244,7 @@ export async function keygen(list, turn = () => {}) {
     // each other party's sealed message for this one; this page can't open them
     const parts = others(i).map(j => tag(j + 1, sealed[j].find(p => p[0] === i + 1).subarray(1)));
     await turn(list[i], "store its share of the new key");
-    const m = await list[i].ask(request(CMD.K3, { parts }), TOUCH_MS);
+    const m = await list[i].ask(request(CMD.K3, { parts, next }), TOUCH_MS);
     keys.push(hex(m.get(8))); checks.push(m.get(6));
   }
   await turn(null);
@@ -240,10 +256,13 @@ export async function keygen(list, turn = () => {}) {
 // One signature by two parties that hold shares of the same key: for the key itself, or with
 // `taproot` for its Taproot output key (what a Bitcoin address of this key checks against).
 // One of the two may be in another place; `about` tells that party's page what the message is.
-export async function sign(a, b, message, turn = () => {}, taproot = false, about) {
+// With `next`, both sign with their share of the next key, not of the one in use.
+export async function sign(a, b, message, turn = () => {}, taproot = false, about, next = false) {
   const pair = a.kind === "remote" ? [b, a] : [a, b], commitments = [], shares = [];
   if (pair[0].kind === "remote") throw new Error("one of the two signers must be at this computer");
-  if (pair[0].share === pair[1].share) throw new Error(`both are share ${pair[0].share}: that is one share twice, and a signature needs two different shares`);
+  if (next && pair.some(p => !p.next)) throw new Error("both signers must hold a share of the next key");
+  const held = p => (next ? p.next : p);
+  if (held(pair[0]).share === held(pair[1]).share) throw new Error(`both are share ${held(pair[0]).share}: that is one share twice, and a signature needs two different shares`);
   const far = pair[1].kind === "remote";
   // A board with a display (firmware 0.11.0) is given what the message is made from: it works the
   // message out again and shows the words or the payment, not a fingerprint. Other parties ignore this.
@@ -251,7 +270,7 @@ export async function sign(a, b, message, turn = () => {}, taproot = false, abou
   // For a Bitcoin payment the board is given the transaction and the coins it spends, and shows the
   // amounts, where they go and the fee.
   let shown;
-  if (about?.nostr) shown = utf8(JSON.stringify([0, hex(pair[0].key.subarray(1)), about.nostr.created_at, 1, [], about.nostr.content]));
+  if (about?.nostr) shown = utf8(JSON.stringify([0, hex(held(pair[0]).key.subarray(1)), about.nostr.created_at, 1, [], about.nostr.content]));
   else if (about?.btc && about.btc.spent.every(c => c.script.length < 2 * 0xfd)) {
     const u64 = v => { v = BigInt(v); const o = []; for (let i = 0; i < 8; i++) { o.push(Number(v & 255n)); v >>= 8n; } return o; };
     shown = Uint8Array.from([...utf8("btc1"), about.btc.index, ...unhex(about.btc.tx),
@@ -259,13 +278,22 @@ export async function sign(a, b, message, turn = () => {}, taproot = false, abou
   }
   for (const p of pair) {
     await turn(p, "approve signing");
-    commitments.push(tag(p.share, (await p.ask(request(CMD.S1, { data: message, shown }), TOUCH_MS, about)).get(8)));
+    commitments.push(tag(held(p).share, (await p.ask(request(CMD.S1, { data: message, shown, next }), TOUCH_MS, about)).get(8)));
   }
   await turn(null);
   // the public arithmetic stays here when the other party is far away
   const pkg = (await pair[0].ask(request(CMD.PACKAGE, { data: message, parts: commitments }))).get(8);
-  for (const p of pair) shares.push(tag(p.share, (await p.ask(request(CMD.S2, { data: pkg, taproot }))).get(8)));
-  return (await pair[far ? 0 : 1].ask(request(CMD.COMBINE, { data: pkg, parts: shares, taproot }))).get(8);
+  for (const p of pair) shares.push(tag(held(p).share, (await p.ask(request(CMD.S2, { data: pkg, taproot, next }))).get(8)));
+  return (await pair[far ? 0 : 1].ask(request(CMD.COMBINE, { data: pkg, parts: shares, taproot, next }))).get(8);
+}
+
+// A party makes its next key the one in use and erases the share of the key that was. Its owner
+// approves: this cannot be undone.
+export async function useNext(p, turn = () => {}) {
+  await turn(p, "change to the next key and erase the old share");
+  const m = await p.ask(request(CMD.USE_NEXT), TOUCH_MS);
+  await turn(null);
+  return { key: hex(m.get(8)), check: m.get(6) };
 }
 
 // ---------------------------------------------------------------- the three-party demo (no boards)
@@ -301,9 +329,36 @@ export async function demo(say = () => {}) {
   let unasked = "refused";
   try { await parties[1].ask(request(CMD.S1, { data: message })); unasked = "SIGNED (wrong)"; } catch (e) { /* expected */ }
   say(`A party nobody approved: ${unasked}.`);
+  // changing keys: a next key beside the one in use, tried, then put in use
+  const rotated = await demoRotation(parties, key, yes, say);
+  results.push(rotated);
   const pass = results.every(Boolean) && alone === "refused" && unasked === "refused";
   say(pass ? "All checks passed." : "A CHECK FAILED.");
   return { pass, key, check, shares: parties.map(p => `${p.share} of ${p.of}`) };
+}
+
+// The three parties change to a new key: true if every check on the way holds.
+async function demoRotation(parties, oldKey, yes, say) {
+  const message = utf8("a new key"), x = k => unhex(k).subarray(1);
+  const { key: newKey } = await keygen(parties, yes, true);
+  for (const p of parties) await readStatus(p);
+  const beside = newKey !== oldKey && parties.every(p => hex(p.key) === oldKey && p.next && hex(p.next.key) === newKey);
+  say(`A next key was created beside the one in use: ${beside ? "every party holds both" : "NOT HELD BY ALL"}.`);
+  const withOld = await sign(parties[0], parties[1], message, yes);
+  const withNew = await sign(parties[1], parties[2], message, yes, false, undefined, true);
+  const both = await bip340Verify(x(oldKey), message, withOld) && await bip340Verify(x(newKey), message, withNew)
+    && !(await bip340Verify(x(oldKey), message, withNew));
+  say(`Before the change, each key signs for itself only: ${both ? "yes" : "NO"}.`);
+  for (const p of parties) await useNext(p, yes);
+  for (const p of parties) await readStatus(p);
+  const changed = parties.every(p => hex(p.key) === newKey && !p.next);
+  const after = await sign(parties[0], parties[2], message, yes);
+  const signs = await bip340Verify(x(newKey), message, after) && !(await bip340Verify(x(oldKey), message, after));
+  say(`After the change the new key is the one in use, and the old shares are erased: ${changed && signs ? "yes" : "NO"}.`);
+  let again = "refused";
+  try { await useNext(parties[0], yes); again = "ACCEPTED (wrong)"; } catch (e) { /* expected: there is no next key now */ }
+  say(`Changing keys with no next key: ${again}.`);
+  return beside && both && changed && signs && again === "refused";
 }
 
 // ---------------------------------------------------------------- the page
