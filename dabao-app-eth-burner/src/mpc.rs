@@ -50,6 +50,14 @@ const FIRST_SLOT: usize = 28;
 /// public data (which grows with the number of parties) and the setup check.
 const DATA_SLOTS: usize = 20;
 const MAGIC: &[u8; 8] = b"MPCKEY02";
+/// A board has room for two shares, each a header slot and its data slots: the share of the key
+/// in use, and the share of a next key, kept until the next key is put in use. On the board the
+/// second area is keystore application slots 181..201.
+const AREA: usize = 1 + DATA_SLOTS;
+/// Says which of the two areas holds the key in use: slot 202 on the board. It is one slot, so
+/// changing keys is one write: there is no moment at which the board holds neither share.
+const WHICH_SLOT: usize = FIRST_SLOT + 2 * AREA;
+const WHICH_MAGIC: &[u8; 8] = b"MPCWHICH";
 /// Longest message accepted for signing.
 const MAX_MESSAGE: usize = 4096;
 /// Most parties a key is split between. Two of them sign.
@@ -177,8 +185,34 @@ enum Keygen {
 /// in the middle of a key generation or a signature abandons it.
 pub struct Mpc {
     keygen: Keygen,
-    /// The message this board was touched for, and the nonce made for it.
-    signing: Option<(Vec<u8>, frost::round1::SigningNonces)>,
+    /// The message this board was touched for, the nonce made for it, and the key it is for.
+    signing: Option<(Vec<u8>, frost::round1::SigningNonces, Which)>,
+}
+
+/// One of the two keys a board can hold a share of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Which {
+    /// The key in use.
+    Current,
+    /// A new key, created while the current one is still in use.
+    Next,
+}
+
+/// Whether the key in use is in the second area. A board that never changed keys has nothing in
+/// the slot that says so, and its share is in the first.
+fn second_in_use(slots: &mut dyn Slots) -> bool {
+    matches!(slots.read(WHICH_SLOT), Some(s) if &s[..8] == WHICH_MAGIC && s[8] == 1)
+}
+
+/// The header slot of the area that holds `which`.
+fn area(slots: &mut dyn Slots, which: Which) -> usize {
+    let second = second_in_use(slots) != (which == Which::Next);
+    FIRST_SLOT + if second { AREA } else { 0 }
+}
+
+/// Erase the share in the area at `base`: the header first, so that half-erased data is never used.
+fn erase(slots: &mut dyn Slots, base: usize) -> bool {
+    (0..AREA).all(|i| slots.write(base + i, &[0u8; 32]))
 }
 
 fn header(blob: &[u8], key_len: usize) -> Slot {
@@ -192,7 +226,14 @@ fn header(blob: &[u8], key_len: usize) -> Slot {
 
 /// Store the share, the group's public data and the setup check: the data
 /// first and the header last, so a share is only used once it is completely stored.
-fn save(slots: &mut dyn Slots, key: &KeyPackage, group: &PublicKeyPackage, check: &Check) -> Result<(), Failure> {
+fn save(
+    slots: &mut dyn Slots,
+    which: Which,
+    key: &KeyPackage,
+    group: &PublicKeyPackage,
+    check: &Check,
+) -> Result<(), Failure> {
+    let base = area(slots, which);
     let key_bytes = key.serialize().map_err(internal("share"))?;
     let mut blob = key_bytes.clone();
     blob.extend_from_slice(&group.serialize().map_err(internal("group"))?);
@@ -202,28 +243,29 @@ fn save(slots: &mut dyn Slots, key: &KeyPackage, group: &PublicKeyPackage, check
     }
     let failed = || (ErrorCode::Internal, "can't store the share".to_string());
     // an old header must not describe half-written new data
-    if !slots.write(FIRST_SLOT, &[0u8; 32]) {
+    if !slots.write(base, &[0u8; 32]) {
         return Err(failed());
     }
     for (i, chunk) in blob.chunks(32).enumerate() {
         let mut slot = [0u8; 32];
         slot[..chunk.len()].copy_from_slice(chunk);
-        if !slots.write(FIRST_SLOT + 1 + i, &slot) {
+        if !slots.write(base + 1 + i, &slot) {
             return Err(failed());
         }
     }
-    if !slots.write(FIRST_SLOT, &header(&blob, key_bytes.len())) {
+    if !slots.write(base, &header(&blob, key_bytes.len())) {
         return Err(failed());
     }
-    match load(slots) {
+    match load(slots, which) {
         Some((k, _, _)) if k.serialize().ok() == Some(key_bytes) => Ok(()),
         _ => Err((ErrorCode::Internal, "the share doesn't read back".into())),
     }
 }
 
 /// The stored share, group data and setup check, if a complete share is stored.
-fn load(slots: &mut dyn Slots) -> Option<(KeyPackage, PublicKeyPackage, Check)> {
-    let h = slots.read(FIRST_SLOT)?;
+fn load(slots: &mut dyn Slots, which: Which) -> Option<(KeyPackage, PublicKeyPackage, Check)> {
+    let base = area(slots, which);
+    let h = slots.read(base)?;
     if &h[..8] != MAGIC {
         return None;
     }
@@ -234,7 +276,7 @@ fn load(slots: &mut dyn Slots) -> Option<(KeyPackage, PublicKeyPackage, Check)> 
     }
     let mut blob = Vec::with_capacity(len.div_ceil(32) * 32);
     for i in 0..len.div_ceil(32) {
-        blob.extend_from_slice(&slots.read(FIRST_SLOT + 1 + i)?);
+        blob.extend_from_slice(&slots.read(base + 1 + i)?);
     }
     blob.truncate(len);
     if header(&blob, key_len) != h {
@@ -248,10 +290,19 @@ fn load(slots: &mut dyn Slots) -> Option<(KeyPackage, PublicKeyPackage, Check)> 
     Some((key, group, check))
 }
 
-fn stored(slots: &mut dyn Slots) -> Result<(KeyPackage, PublicKeyPackage), Failure> {
-    let (key, group, _) =
-        load(slots).ok_or((ErrorCode::NotReady, "this board holds no share: generate a key first".to_string()))?;
+fn stored(slots: &mut dyn Slots, which: Which) -> Result<(KeyPackage, PublicKeyPackage), Failure> {
+    let why = match which {
+        Which::Current => "this board holds no share: generate a key first",
+        Which::Next => "this board holds no share of a next key: create the next key first",
+    };
+    let (key, group, _) = load(slots, which).ok_or((ErrorCode::NotReady, why.to_string()))?;
     Ok((key, group))
+}
+
+/// The script of the Taproot address of the key `group` is for.
+fn own_script(group: &PublicKeyPackage) -> Result<Vec<u8>, Failure> {
+    let output = group.clone().tweak::<&[u8]>(None).verifying_key().serialize().map_err(internal("output key"))?;
+    Ok([&[0x51, 0x20][..], &output[1..]].concat())
 }
 
 // ---- what a board with a screen shows: 10 lines of 20 characters, RGB565 colours
@@ -493,10 +544,12 @@ mod bitcoin {
 
 /// The screen for a Bitcoin payment: every output, and the fee. A payment that
 /// doesn't fit, or has an output the board can't name, is refused rather than
-/// shown in part. `own` is the script of this key's own address.
+/// shown in part. `own` is the script of this key's own address, and `next` that of the board's
+/// next key, if it holds one and this is not it.
 fn payment_lines(
     p: &bitcoin::Payment,
     own: &[u8],
+    next: Option<&[u8]>,
     prompt: &str,
     rows: usize,
 ) -> Result<Vec<ScreenLine>, &'static str> {
@@ -504,6 +557,10 @@ fn payment_lines(
     for o in &p.outputs {
         if o.script == own {
             lines.extend(wrap(WHITE, &format!("{} sat back here", o.value), COLS));
+        } else if next == Some(&o.script[..]) {
+            // the board knows this address without being told: it is its own next key's
+            lines.extend(wrap(WHITE, &format!("{} sat to", o.value), COLS));
+            lines.extend(wrap(CYAN, "this board's next   key", COLS));
         } else if let Some(note) = bitcoin::note(&o.script) {
             if o.value != 0 {
                 return Err("a note output that also holds coins");
@@ -617,10 +674,16 @@ fn status(confirm: &mut dyn Confirm, head: &str, colour: u16, more: &str) {
 
 /// What this board holds, for the screen. This is also what the board goes back to after a request.
 pub fn ready(slots: &mut dyn Slots, confirm: &mut dyn Confirm) {
-    let more = match load(slots) {
+    let more = match load(slots, Which::Current) {
         Some((key, group, check)) => {
             let share = key.identifier().serialize().last().copied().unwrap_or(0);
-            format!("Share {share} of {}     Check {}", group.verifying_shares().len(), hex(&check))
+            let holds = format!("Share {share} of {}", group.verifying_shares().len());
+            // each part on a line of its own
+            let mut more = format!("{holds:<COLS$}{:<COLS$}{:<COLS$}", "Setup check:", hex(&check));
+            if load(slots, Which::Next).is_some() {
+                more.push_str("Next key stored");
+            }
+            more.trim_end().to_string()
         }
         None => "No key share yet".into(),
     };
@@ -676,12 +739,14 @@ impl Mpc {
         slots: &mut dyn Slots,
         confirm: &mut dyn Confirm,
     ) -> Result<Vec<u8>, Failure> {
+        let which = if req.next { Which::Next } else { Which::Current };
         match req.command {
-            protocol::CMD_MPC_STATUS => Ok(match load(slots) {
+            protocol::CMD_MPC_STATUS => Ok(match load(slots, which) {
                 Some((key, group, check)) => {
                     let id = key.identifier().serialize();
                     let text = format!(
-                        "holds share {} of {}, setup check {}",
+                        "holds {} {} of {}, setup check {}",
+                        if req.next { "next share" } else { "share" },
                         id.last().copied().unwrap_or(0),
                         group.verifying_shares().len(),
                         hex(&check)
@@ -689,7 +754,7 @@ impl Mpc {
                     let public = group.verifying_key().serialize().map_err(internal("group key"))?;
                     protocol::text_and_bytes_response(&text, &public)
                 }
-                None => protocol::message_response("holds no share"),
+                None => protocol::message_response(if req.next { "holds no next share" } else { "holds no share" }),
             }),
 
             // ---- key generation, three steps, no dealer
@@ -741,6 +806,9 @@ impl Mpc {
                 Ok(protocol::parts_response(&sealed))
             }
             protocol::CMD_MPC_KEYGEN_3 => {
+                if req.next && load(slots, Which::Current).is_none() {
+                    return Err(invalid("a next key is for a board that holds a key: create a key first"));
+                }
                 let Keygen::Two { me, total, secret, channel, peers, published } =
                     core::mem::replace(&mut self.keygen, Keygen::Idle)
                 else {
@@ -756,15 +824,26 @@ impl Mpc {
                 let (key, group) = dkg::part3(&secret, &peers, &theirs).map_err(bad("keygen step 3"))?;
                 let public = group.verifying_key().serialize().map_err(internal("group key"))?;
                 let check = setup_check(&public, total, &published);
-                // storing replaces any share this board held: that takes a touch
-                let mut lines = wrap(YELLOW, "STORE NEW KEY SHARE", COLS);
+                // storing replaces any share this board held, or adds a next one: that takes a touch
+                let mut lines = wrap(YELLOW, if req.next { "STORE NEXT KEY SHARE" } else { "STORE NEW KEY SHARE" }, COLS);
                 lines.extend(wrap(WHITE, &format!("Share {} of {total}", key.identifier().serialize().last().copied().unwrap_or(0)), COLS));
-                lines.extend(wrap(ORANGE, "Replaces any share  on this board", COLS));
+                if req.next {
+                    lines.extend(wrap(ORANGE, "Keeps the share in  use now", COLS));
+                } else {
+                    lines.extend(wrap(ORANGE, "Replaces any share  on this board", COLS));
+                }
                 lines.extend(wrap(GREY, "Setup check:", COLS));
                 lines.extend(wrap(CYAN, &hex(&check), COLS));
                 lines.extend(wrap(GREEN, confirm.prompt(), COLS));
                 touch(confirm, "store a new key share", &lines)?;
-                save(slots, &key, &group, &check)?;
+                save(slots, which, &key, &group, &check)?;
+                if !req.next {
+                    // a next key was made beside the key that is now replaced: it goes too
+                    let next = area(slots, Which::Next);
+                    if !erase(slots, next) {
+                        return Err((ErrorCode::Internal, "can't erase the next share".into()));
+                    }
+                }
                 self.signing = None;
                 log::info!("new key share stored");
                 ready(slots, confirm);
@@ -776,20 +855,29 @@ impl Mpc {
                 if req.data.is_empty() || req.data.len() > MAX_MESSAGE {
                     return Err(invalid("a message of 1 to 4096 bytes"));
                 }
-                let (key, group) = stored(slots)?;
+                let (key, group) = stored(slots, which)?;
                 self.signing = None;
                 let share = key.identifier().serialize().last().copied().unwrap_or(0);
-                let lines = if req.shown.is_empty() {
-                    sign_lines(&req.data, share, confirm.prompt(), confirm.rows())
+                // a request for the next key says so on a line of its own
+                let rows = confirm.rows() - usize::from(req.next);
+                let mut lines = if req.shown.is_empty() {
+                    sign_lines(&req.data, share, confirm.prompt(), rows)
                 } else if req.shown.starts_with(b"btc1") {
                     // a Bitcoin payment: the board works the message out again from the transaction
                     let payment = bitcoin::read(&req.shown).map_err(invalid)?;
                     if payment.sighash[..] != req.data[..] {
                         return Err(invalid("what would be shown is not what would be signed"));
                     }
-                    let output = group.tweak::<&[u8]>(None).verifying_key().serialize().map_err(internal("output key"))?;
-                    let own = [&[0x51, 0x20][..], &output[1..]].concat();
-                    payment_lines(&payment, &own, confirm.prompt(), confirm.rows()).map_err(invalid)?
+                    let own = own_script(&group)?;
+                    // a payment from the key in use to the board's next key is named as that
+                    let next = match which {
+                        Which::Current => match load(slots, Which::Next) {
+                            Some((_, next, _)) => Some(own_script(&next)?),
+                            None => None,
+                        },
+                        Which::Next => None,
+                    };
+                    payment_lines(&payment, &own, next.as_deref(), confirm.prompt(), rows).map_err(invalid)?
                 } else {
                     // a Nostr note: the message is the SHA-256 of what is shown
                     if Sha256::digest(&req.shown)[..] != req.data[..] {
@@ -797,22 +885,29 @@ impl Mpc {
                     }
                     let public = group.verifying_key().serialize().map_err(internal("group key"))?;
                     let words = note_text(&req.shown, &public[1..]).map_err(invalid)?;
-                    note_lines(&words, share, confirm.prompt(), confirm.rows())
+                    note_lines(&words, share, confirm.prompt(), rows)
                 };
+                if req.next {
+                    // said under the heading: this is not the key the board's coins are on
+                    lines.insert(1, (ORANGE, "With the NEXT key".to_string()));
+                }
                 touch(confirm, "sign with this board's share", &lines)?;
                 status(confirm, "APPROVED", GREEN, "Waiting for the     other signer");
                 let (nonces, commitments) = frost::round1::commit(key.signing_share(), &mut OsRng);
-                self.signing = Some((req.data.clone(), nonces));
+                self.signing = Some((req.data.clone(), nonces, which));
                 Ok(protocol::bytes_response(&commitments.serialize().map_err(internal("commitments"))?))
             }
             protocol::CMD_MPC_SIGN_2 => {
                 // taken, not borrowed: the nonce is gone whatever happens next
-                let (message, nonces) = self.signing.take().ok_or(invalid("sign step 1 comes first"))?;
+                let (message, nonces, touched) = self.signing.take().ok_or(invalid("sign step 1 comes first"))?;
+                if touched != which {
+                    return Err(invalid("that is not the key this board was touched for"));
+                }
                 let package = frost::SigningPackage::deserialize(&req.data).map_err(bad("signing package"))?;
                 if package.message() != &message {
                     return Err(invalid("that is not the message this board was touched for"));
                 }
-                let (key, _) = stored(slots)?;
+                let (key, _) = stored(slots, which)?;
                 let share = if req.taproot {
                     frost::round2::sign_with_tweak(&package, &nonces, &key, None)
                 } else {
@@ -849,7 +944,7 @@ impl Mpc {
                     let s = frost::round2::SignatureShare::deserialize(part).map_err(bad("signature share"))?;
                     shares.insert(ident(id)?, s);
                 }
-                let (_, group) = stored(slots)?;
+                let (_, group) = stored(slots, which)?;
                 // the key the signature is for: the shared key, or its Taproot output key
                 let group = if req.taproot { group.tweak::<&[u8]>(None) } else { group };
                 let signature = frost::aggregate(&package, &shares, &group).map_err(bad("combining the shares"))?;
@@ -858,6 +953,40 @@ impl Mpc {
                     .verify(package.message(), &signature)
                     .map_err(internal("the combined signature does not verify"))?;
                 Ok(protocol::bytes_response(&signature.serialize().map_err(internal("signature"))?))
+            }
+
+            // ---- the next key becomes the key in use, and the old share is erased
+            protocol::CMD_MPC_USE_NEXT => {
+                let (key, group, check) = load(slots, Which::Next)
+                    .ok_or((ErrorCode::NotReady, "this board holds no share of a next key".to_string()))?;
+                let public = group.verifying_key().serialize().map_err(internal("group key"))?;
+                let share = key.identifier().serialize().last().copied().unwrap_or(0);
+                let mut lines = wrap(YELLOW, "USE THE NEXT KEY", COLS);
+                lines.extend(wrap(WHITE, &format!("Share {share} of {}", group.verifying_shares().len()), COLS));
+                lines.extend(wrap(ORANGE, "Erases the share in use now, for good", COLS));
+                lines.extend(wrap(GREY, "Next setup check:", COLS));
+                lines.extend(wrap(CYAN, &hex(&check), COLS));
+                lines.extend(wrap(GREEN, confirm.prompt(), COLS));
+                touch(confirm, "use the next key and erase the old share", &lines)?;
+                let old = area(slots, Which::Current);
+                let mut which_now = [0u8; 32];
+                which_now[..8].copy_from_slice(WHICH_MAGIC);
+                which_now[8] = if second_in_use(slots) { 0 } else { 1 };
+                // one write changes keys: before it the old key is in use, after it the new one
+                if !slots.write(WHICH_SLOT, &which_now) {
+                    return Err((ErrorCode::Internal, "can't change keys".into()));
+                }
+                match load(slots, Which::Current) {
+                    Some((now, _, _)) if now.serialize().ok() == key.serialize().ok() => {}
+                    _ => return Err((ErrorCode::Internal, "the next share doesn't read back as the one in use".into())),
+                }
+                self.signing = None;
+                if !erase(slots, old) {
+                    return Err((ErrorCode::Internal, "the key was changed, but the old share is still on the board".into()));
+                }
+                log::info!("the next key is in use; the old share is erased");
+                ready(slots, confirm);
+                Ok(protocol::text_and_bytes_response(&format!("setup check {}", hex(&check)), &public))
             }
             _ => Err((ErrorCode::Unsupported, String::new())),
         }
@@ -942,15 +1071,17 @@ mod tests {
         taproot: bool,
         /// Sent with the next request as what is to be shown.
         shown: Vec<u8>,
+        /// Ask for the board's next key.
+        next: bool,
     }
 
     impl Board {
         fn new() -> Self {
-            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new(), rest: None, rests: Vec::new() }, taproot: false, shown: Vec::new() }
+            Board { mpc: Mpc::default(), slots: Mem::default(), finger: Finger { touches: true, asked: 0, screen: Vec::new(), lights: Vec::new(), rest: None, rests: Vec::new() }, taproot: false, shown: Vec::new(), next: false }
         }
 
         fn ask(&mut self, command: u64, id: Option<u64>, total: Option<u64>, data: &[u8], parts: &[Vec<u8>]) -> Reply {
-            let req = MpcRequest { command, id, total, taproot: self.taproot, data: data.to_vec(), parts: parts.to_vec(), shown: core::mem::take(&mut self.shown) };
+            let req = MpcRequest { command, id, total, taproot: self.taproot, data: data.to_vec(), parts: parts.to_vec(), shown: core::mem::take(&mut self.shown), next: self.next };
             let reply = self.mpc.request(&req, &mut self.slots, &mut self.finger);
             let Value::Map(map) = ciborium::from_reader(&reply[..]).unwrap() else { panic!() };
             let field = |k: u64| map.iter().find(|(key, _)| key == &Value::Integer(k.into())).map(|(_, v)| v.clone());
@@ -983,6 +1114,7 @@ mod tests {
     use protocol::{
         CMD_MPC_COMBINE as COMBINE, CMD_MPC_KEYGEN_1 as K1, CMD_MPC_KEYGEN_2 as K2, CMD_MPC_KEYGEN_3 as K3,
         CMD_MPC_PACKAGE as PACKAGE, CMD_MPC_SIGN_1 as S1, CMD_MPC_SIGN_2 as S2, CMD_MPC_STATUS as STATUS,
+        CMD_MPC_USE_NEXT as USE_NEXT,
     };
 
     fn tag(id: usize, body: &[u8]) -> Vec<u8> {
@@ -1037,6 +1169,155 @@ mod tests {
         let sa = tag(a, &boards[a].ok(S2, &package, &[]).bytes);
         let sb = tag(b, &boards[b].ok(S2, &package, &[]).bytes);
         boards[b].ok(COMBINE, &package, &[sa, sb]).bytes
+    }
+
+    /// A second key between boards that hold one: stored as each board's next key.
+    fn next_key(boards: &mut [Board]) -> Vec<u8> {
+        let n = boards.len();
+        let published: Vec<Vec<u8>> =
+            (0..n).map(|i| boards[i].ask(K1, Some(i as u64 + 1), Some(n as u64), &[], &[]).bytes).collect();
+        let sealed: Vec<Vec<Vec<u8>>> = (0..n)
+            .map(|i| {
+                let others: Vec<_> = (0..n).filter(|&j| j != i).map(|j| tag(j, &published[j])).collect();
+                boards[i].ok(K2, &[], &others).parts
+            })
+            .collect();
+        let keys: Vec<_> = (0..n)
+            .map(|i| {
+                boards[i].next = true;
+                let key = boards[i].ok(K3, &[], &deliveries(&sealed, i)).bytes;
+                boards[i].next = false;
+                key
+            })
+            .collect();
+        assert!(keys.iter().all(|k| k == &keys[0]));
+        keys[0].clone()
+    }
+
+    /// Ask every board for its next key, or for the one in use.
+    fn use_next(boards: &mut [Board], next: bool) {
+        boards.iter_mut().for_each(|b| b.next = next);
+    }
+
+    /// The slots of the area that starts at `base`, as one run of bytes.
+    fn area_bytes(board: &Board, base: usize) -> Vec<u8> {
+        (base..base + AREA).flat_map(|i| board.slots.0.get(i).copied().unwrap_or([0; 32])).collect()
+    }
+
+    #[test]
+    fn a_board_holds_a_next_key_beside_the_one_in_use() {
+        let (mut boards, old) = group(2);
+        let new = next_key(&mut boards);
+        assert_ne!(old, new);
+        assert!(boards[0].finger.screen.iter().any(|l| l == "STORE NEXT KEY SHARE"));
+        // the key in use is still the old one, and still signs
+        let status = boards[0].ok(STATUS, &[], &[]);
+        assert_eq!(status.bytes, old);
+        assert!(status.text.starts_with("holds share 1 of 2, setup check "), "{}", status.text);
+        let signature = sign(&mut boards, 0, 1, b"with the key in use");
+        assert!(valid(&old, b"with the key in use", &signature));
+        // the screen at rest says there is a next key
+        let board = &mut boards[0];
+        board.finger.screen.clear();
+        ready(&mut board.slots, &mut board.finger);
+        assert_eq!(board.finger.screen[5].trim_end(), "Share 1 of 2");
+        assert_eq!(board.finger.screen[6].trim_end(), "Setup check:");
+        assert_eq!(board.finger.screen[7].trim_end().len(), 16);
+        assert_eq!(board.finger.screen[8], "Next key stored");
+        // the next key is asked for by name: it signs too, and the screen says which key it is
+        use_next(&mut boards, true);
+        let status = boards[0].ok(STATUS, &[], &[]);
+        assert_eq!(status.bytes, new);
+        assert!(status.text.starts_with("holds next share 1 of 2, setup check "), "{}", status.text);
+        boards[0].finger.screen.clear();
+        let signature = sign(&mut boards, 0, 1, b"with the next key");
+        assert!(valid(&new, b"with the next key", &signature));
+        assert!(!valid(&old, b"with the next key", &signature));
+        assert_eq!(boards[0].finger.screen[..2], ["SIGN WITH SHARE 1", "With the NEXT key"]);
+    }
+
+    #[test]
+    fn a_board_touched_for_one_key_does_not_sign_with_the_other() {
+        let (mut boards, _) = group(2);
+        next_key(&mut boards);
+        let ca = tag(0, &boards[0].ok(S1, b"hello", &[]).bytes);
+        let cb = tag(1, &boards[1].ok(S1, b"hello", &[]).bytes);
+        let package = boards[0].ok(PACKAGE, b"hello", &[ca, cb]).bytes;
+        boards[0].next = true;
+        let r = boards[0].ask(S2, None, None, &package, &[]);
+        assert_ne!(r.status, 0);
+        assert!(r.text.contains("not the key this board was touched for"), "{}", r.text);
+        // and the nonce is gone: the same request for the right key is refused too
+        boards[0].next = false;
+        assert_ne!(boards[0].ask(S2, None, None, &package, &[]).status, 0);
+    }
+
+    #[test]
+    fn the_next_key_is_put_in_use_and_the_old_share_erased() {
+        let (mut boards, old) = group(2);
+        let new = next_key(&mut boards);
+        let old_share = area_bytes(&boards[0], FIRST_SLOT);
+        assert!(old_share.iter().any(|&b| b != 0));
+
+        // not approved: nothing changes
+        boards[0].finger.touches = false;
+        assert_ne!(boards[0].ask(USE_NEXT, None, None, &[], &[]).status, 0);
+        boards[0].finger.touches = true;
+        assert_eq!(boards[0].ok(STATUS, &[], &[]).bytes, old);
+        assert_eq!(area_bytes(&boards[0], FIRST_SLOT), old_share);
+
+        for board in boards.iter_mut() {
+            board.finger.screen.clear();
+            assert_eq!(board.ok(USE_NEXT, &[], &[]).bytes, new);
+            assert_eq!(board.finger.screen[0], "USE THE NEXT KEY");
+            assert_eq!(board.finger.screen[2..4], ["Erases the share in ", "use now, for good"]);
+        }
+        // the new key is the one in use, with no next key behind it; the old share is zeroes
+        assert_eq!(boards[0].ok(STATUS, &[], &[]).bytes, new);
+        assert!(area_bytes(&boards[0], FIRST_SLOT).iter().all(|&b| b == 0), "the old share is erased");
+        use_next(&mut boards, true);
+        let r = boards[0].ask(STATUS, None, None, &[], &[]);
+        assert_eq!(r.text, "holds no next share");
+        assert_ne!(boards[0].ask(S1, None, None, b"hello", &[]).status, 0);
+        use_next(&mut boards, false);
+        let signature = sign(&mut boards, 0, 1, b"after the change");
+        assert!(valid(&new, b"after the change", &signature));
+        assert!(!valid(&old, b"after the change", &signature));
+        // nothing to put in use a second time
+        assert_ne!(boards[0].ask(USE_NEXT, None, None, &[], &[]).status, 0);
+
+        // and round again: the third key lands where the first was
+        let third = next_key(&mut boards);
+        let second_share = area_bytes(&boards[0], FIRST_SLOT + AREA);
+        for board in boards.iter_mut() {
+            board.ok(USE_NEXT, &[], &[]);
+        }
+        assert_eq!(boards[0].ok(STATUS, &[], &[]).bytes, third);
+        assert!(second_share.iter().any(|&b| b != 0));
+        assert!(area_bytes(&boards[0], FIRST_SLOT + AREA).iter().all(|&b| b == 0));
+        let signature = sign(&mut boards, 1, 0, b"third key");
+        assert!(valid(&third, b"third key", &signature));
+    }
+
+    #[test]
+    fn a_next_key_needs_a_key_and_goes_with_it() {
+        // a board with no key is not given a next one
+        let (mut boards, _, sealed) = begin(2);
+        boards[0].next = true;
+        let r = boards[0].ask(K3, None, None, &[], &deliveries(&sealed, 0));
+        assert_ne!(r.status, 0);
+        assert!(r.text.contains("create a key first"), "{}", r.text);
+        assert_ne!(boards[0].ask(USE_NEXT, None, None, &[], &[]).status, 0);
+
+        // a new key made the old way replaces the key in use, and a next key made for that one goes too
+        let (mut boards, _) = group(2);
+        next_key(&mut boards);
+        let published: Vec<Vec<u8>> = (0..2).map(|i| boards[i].ask(K1, Some(i as u64 + 1), Some(2), &[], &[]).bytes).collect();
+        let sealed: Vec<Vec<Vec<u8>>> = (0..2).map(|i| boards[i].ok(K2, &[], &[tag(1 - i, &published[1 - i])]).parts).collect();
+        let fresh = boards[0].ok(K3, &[], &deliveries(&sealed, 0)).bytes;
+        assert_eq!(boards[0].ok(STATUS, &[], &[]).bytes, fresh);
+        boards[0].next = true;
+        assert_eq!(boards[0].ask(STATUS, None, None, &[], &[]).text, "holds no next share");
     }
 
     fn valid(group: &[u8], message: &[u8], signature: &[u8]) -> bool {
@@ -1176,9 +1457,9 @@ mod tests {
         assert!(bitcoin::address(&unhex("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac")).is_none());
 
         // a note, a payment to someone else and the change: one line too many, so refused whole
-        assert_eq!(payment_lines(&p, &own, "Touch pad to approve", ROWS).unwrap_err(), "the payment does not fit the screen");
+        assert_eq!(payment_lines(&p, &own, None, "Touch pad to approve", ROWS).unwrap_err(), "the payment does not fit the screen");
         let text = |p: &bitcoin::Payment| -> Vec<String> {
-            payment_lines(p, &own, "Touch pad to approve", ROWS).unwrap().into_iter().map(|(_, t)| t).collect()
+            payment_lines(p, &own, None, "Touch pad to approve", ROWS).unwrap().into_iter().map(|(_, t)| t).collect()
         };
         // what the page sends today: a note, and the rest back to the key's own address
         let mut mine = bitcoin::read(&unhex(PAYMENT)).unwrap();
@@ -1207,7 +1488,13 @@ mod tests {
         ]);
         // an output that is neither an address this board can write nor a note: refused
         theirs.outputs[0].script = unhex("76a914751e76e8199196d454941c45d1b3a323f1433bd688ac");
-        assert!(payment_lines(&theirs, &own, "Touch", ROWS).is_err());
+        assert!(payment_lines(&theirs, &own, None, "Touch", ROWS).is_err());
+        // a payment to the board's own next key is named, not spelled out
+        let moved = bitcoin::read(&unhex(PAYMENT)).unwrap();
+        let next = moved.outputs[1].script.clone();
+        let lines: Vec<String> =
+            payment_lines(&moved, &own, Some(&next), "Approve", ROWS).unwrap().into_iter().map(|(_, t)| t).collect();
+        assert_eq!(lines[3..6], ["5000 sat to", "this board's next   ", "key"]);
     }
 
     #[test]
