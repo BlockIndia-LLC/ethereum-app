@@ -34,6 +34,9 @@ pub mod signer {
     }
 }
 
+/// The version the party reports, and shows where it has a display.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 use confirm::{Confirm, Decision};
 use protocol::{ErrorCode, Request};
 use signer::store::{Slot, Slots};
