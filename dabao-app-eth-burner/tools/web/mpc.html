@@ -28,31 +28,23 @@
   <section class="hero">
     <h1>A wallet with no seed phrase</h1>
     <p class="lead">One signing key is split into three shares, kept in three places. <b>Any two sign together. One alone can do nothing.</b></p>
-    <div class="trio" aria-hidden="true">
-      <span class="share s1">share 1 · a Dabao board</span>
-      <span class="share s2">share 2 · a second board</span>
-      <span class="share s3">share 3 · this browser</span>
-      <span class="trio-to">any two →</span>
-      <span class="sig">one ordinary signature</span>
-    </div>
-    <button id="b-demo">Run the three-party demo</button>
-    <a class="jump" href="#s1">I have boards: go to step 1</a>
-    <p class="note">The demo needs no boards. Three parties run in this page, with the same code the boards run, and nothing is stored. It runs for real each time, then plays back in four short scenes.</p>
-    <div id="demo-stage" class="stage" hidden>
+    <div id="demo-stage" class="stage">
       <ol id="demo-scenes" class="scenes"><li>Make the key</li><li>Two sign</li><li>One can't</li><li>Change the key</li></ol>
-      <div class="stage-go">
-        <button id="b-demo-next" disabled>Next</button>
-        <button id="b-demo-auto" class="quiet">Play all four</button>
-      </div>
       <p id="demo-caption" class="stage-caption"></p>
-      <svg id="demo-pic" class="pic" viewBox="0 0 720 252" role="img" aria-label="Two boards and this browser, each holding a share, and the message they sign"></svg>
-      <div id="demo-outcome" class="outcome"></div>
-      <p class="note">In this demo the page plays all three parts. With real hardware, Board 1 and Board 2 are Dabao boards, and each owner approves with a touch.</p>
+      <svg id="demo-pic" class="pic" viewBox="0 0 720 286" role="img" aria-label="Two boards and this browser, each holding a share, and the message they sign"></svg>
+      <div class="stage-go">
+        <button id="b-demo-back" class="quiet" hidden>Back</button>
+        <button id="b-demo">Start the demo</button>
+        <button id="b-demo-next" hidden>Next</button>
+        <span id="demo-count" class="note"></span>
+      </div>
+      <p class="note">No boards needed: in this demo the page plays all three parts, with the same code the boards run. It runs for real each time you start it, and nothing is stored. With real hardware, each board's owner approves with a touch.</p>
       <details class="more">
         <summary>Show the technical details of this scene</summary>
         <ol id="demo-lines" class="checks"></ol>
       </details>
     </div>
+    <p><a class="jump" href="#s1">I have boards: go to step 1</a></p>
     <p class="note proof">On real boards: <a href="https://mempool.space/testnet4/tx/5496c10e3d38954b2c12cee7f55f0b87a2e1b6a0b14a16d847c86388ec6deec1" target="_blank" rel="noopener">a payment on Bitcoin's Testnet4, signed by two Dabao boards</a>, which moved the coins from an old shared key to a new one.</p>
     <details class="more">
       <summary>More about this</summary>

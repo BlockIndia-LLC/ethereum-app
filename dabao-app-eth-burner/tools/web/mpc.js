@@ -1333,22 +1333,13 @@ async function postNote() {
   } catch (e) { if (viaFar) flowFail(e.message); out("nostr-out", `Not posted: ${e.message}`, "bad"); throw e; }
 }
 
-// The demo runs in a moment; then the page plays what happened back as four scenes, one small
-// step at a time: one sentence, one change in the picture. Whether a scene ends in a tick or a
-// cross is a result of that run, not a recording; the values themselves are in the details.
+// The demo runs in a moment; then the visitor clicks through what happened, one step at a time:
+// one sentence, one change in the picture. Whether a scene ends in a tick or a cross is a result
+// of that run, not a recording; the values themselves are in the details.
 const SCENES = ["Make the key", "Two sign", "One can't", "Change the key"];
 const CAST = ["Board 1", "Board 2", "This browser"];
 const BAD_LINE = /NOT VALID|NOT HELD|ACCEPTED|SIGNED \(wrong\)|: NO\.|FAILED|stopped/;
-const BEAT_MS = 2600;
-let demoRun = 0, demoAuto = false;
-
-async function runDemo() {
-  const events = [], lines = { 1: [], 2: [], 3: [], 4: [] };
-  let scene = 1;
-  try { await demo(line => lines[scene].push(line), ev => { scene = ev.scene; events.push(ev); }); }
-  catch (e) { lines[scene].push(`The demo stopped: ${e.message}`); events.push({ scene, kind: "stopped", ok: false }); playDemo(events, lines); throw e; }
-  playDemo(events, lines);                      // not waited for: the page is free again while it plays
-}
+const NO_KEY = "Two boards and this browser are about to share one key.";
 
 const SVG = "http://www.w3.org/2000/svg";
 function sv(name, attrs = {}, text) {
@@ -1358,115 +1349,95 @@ function sv(name, attrs = {}, text) {
   return e;
 }
 
-// The picture: two boards and a browser window, each with room for two shares. Under them, when
-// there is something to sign, the message, and a line to it from each party that signs.
-function drawStage(svg) {
+// The picture: two boards and a browser window. `shares` is what each holds ("old", "next",
+// "new", in that order of slots); `signers` who is signing, `refused` if that fails; `paper` the
+// thing to sign, if there is one: [title, what it says, class].
+function drawDemo({ shares = [], signers = [], refused = false, paper = null } = {}) {
+  const svg = $("demo-pic"), xs = [20, 260, 500], top = 34, W = 200, H = 124;
   svg.textContent = "";
-  const xs = [35, 275, 515], top = 30, actors = [];
   for (let n = 0; n < 3; n++) {
-    const outer = sv("g", { transform: `translate(${xs[n]},${top})` }), g = sv("g", { class: "dev" });
-    if (n < 2) g.append(sv("rect", { class: "usb", x: -9, y: 38, width: 20, height: 24, rx: 3 }), sv("rect", { class: "pcb", width: 170, height: 100, rx: 10 }),
-      sv("rect", { class: "soc", x: 18, y: 31, width: 40, height: 38, rx: 4 }));
-    else {
-      g.append(sv("rect", { class: "win", width: 170, height: 100, rx: 10 }), sv("line", { class: "winbar", x1: 0, y1: 20, x2: 170, y2: 20 }));
-      for (let k = 0; k < 3; k++) g.append(sv("circle", { class: "windot", cx: 13 + k * 12, cy: 10, r: 3 }));
+    const on = signers.includes(n), cx = xs[n] + W / 2;
+    if (on && paper) svg.append(sv("line", { class: `wire ${refused ? "bad" : "on"}`, x1: cx, y1: top + H, x2: [300, 360, 420][n], y2: 214 }));
+    const g = sv("g", { transform: `translate(${xs[n]},${top})`, class: `dev${on ? (refused ? " refused" : " on") : ""}` });
+    if (n < 2) {
+      g.append(sv("rect", { class: "usb", x: -11, y: 46, width: 24, height: 32, rx: 4 }), sv("rect", { class: "pcb", width: W, height: H, rx: 12 }));
+      for (const y of [8, H - 8]) for (let k = 0; k < 10; k++) g.append(sv("circle", { class: "pin", cx: 19 + k * 18, cy: y, r: 3 }));
+      g.append(sv("rect", { class: "soc", x: 22, y: 40, width: 44, height: 44, rx: 5 }));
+    } else {
+      g.append(sv("rect", { class: "win", width: W, height: H, rx: 12 }), sv("line", { class: "winbar", x1: 0, y1: 24, x2: W, y2: 24 }));
+      for (let k = 0; k < 3; k++) g.append(sv("circle", { class: "windot", cx: 16 + k * 14, cy: 12, r: 4 }));
     }
-    const slots = [30, 60].map(y => { const s = sv("g", { transform: `translate(78,${y})` }); g.append(s); return s; });
-    outer.append(sv("text", { class: "dev-name", x: 85, y: -10 }, CAST[n]), g);
-    const wire = sv("line", { class: "wire", x1: xs[n] + 85, y1: top + 104, x2: [300, 360, 420][n], y2: 186 });
-    svg.append(wire, outer);
-    actors.push({ g, slots, wire });
-  }
-  const doc = sv("g", { class: "doc hide" }), title = sv("text", { class: "doc-title", x: 360, y: 210 }), status = sv("text", { class: "doc-state", x: 360, y: 232 });
-  doc.append(sv("rect", { x: 240, y: 186, width: 240, height: 58, rx: 10 }), title, status);
-  svg.append(doc);
-  return { actors, doc, title, status };
-}
-
-function piece(slot, cls, text) {
-  slot.textContent = "";
-  const g = sv("g", { class: `piece ${cls} pop` });
-  g.append(sv("rect", { width: 80, height: 24, rx: 12 }), sv("text", { x: 40, y: 16 }, text));
-  slot.append(g);
-}
-
-async function playDemo(events, lines) {
-  const run = ++demoRun, sleep = ms => new Promise(r => setTimeout(r, ms));
-  const stage = $("demo-stage"), outcome = $("demo-outcome"), caption = $("demo-caption");
-  const list = $("demo-lines"), next = $("b-demo-next"), auto = $("b-demo-auto"), tabs = [...$("demo-scenes").children];
-  stage.hidden = false;
-  outcome.textContent = "";
-  const { actors, doc, title, status } = drawStage($("demo-pic"));
-  const setAuto = on => { demoAuto = on; auto.textContent = on ? "Pause" : "Play all four"; auto.classList.toggle("on", on); };
-  auto.onclick = () => setAuto(!demoAuto);
-  setAuto(demoAuto);
-  const ok = kind => events.filter(e => e.kind === kind).every(e => e.ok !== false) && events.some(e => e.kind === kind);
-  // the few things the picture can do
-  const signers = (ids, bad = false) => actors.forEach((a, i) => {
-    a.g.setAttribute("class", `dev${ids.includes(i) ? (bad ? " refused" : " on") : ""}`);
-    a.wire.setAttribute("class", `wire${ids.includes(i) ? (bad ? " bad" : " on") : ""}`);
-  });
-  const paper = (what, says, cls = "") => { title.textContent = what; status.textContent = says; doc.setAttribute("class", `doc ${cls}`); };
-  // Each scene: its steps (a sentence, and one change to the picture), then what it showed.
-  const script = [
-    { steps: [
-        ["Three parties: two boards and this browser. There is no key yet.", () => {}],
-        ["Together they make a key. Each ends up with one share of it.", () => actors.forEach((a, i) => piece(a.slots[0], `s${i + 1}`, `share ${i + 1}`))],
-        ["Nobody was ever handed the whole key, not even for a moment.", () => paper("The whole key", "was never put together", "ghost")] ],
-      end: "Three shares exist. The whole key never did.", fine: ok("key") },
-    { steps: [
-        ["Here is a message that needs a signature.", () => paper("A message", "not signed yet")],
-        ["Board 1 and Board 2 each approve, and each uses only its own share.", () => signers([0, 1])],
-        ["Signed. Anyone can check that the signature is valid.", () => paper("A message", "signed ✓", "yes")],
-        ["The other pairs work the same way. Any two will do.", () => signers([])] ],
-      end: "Any two shares make a valid signature.", fine: ok("pair") && ok("address") && !events.some(e => e.kind === "pair" && e.changed) },
-    { steps: [
-        ["Now Board 1 tries to sign on its own.", () => { paper("A message", "not signed yet"); signers([0]); }],
-        ["Refused. One share is not enough.", () => { signers([0], true); paper("A message", "not signed ✗", "no"); }],
-        ["A board that nobody touched refuses too.", () => signers([])] ],
-      end: "One share alone can do nothing.", fine: ok("alone") && ok("unasked") },
-    { steps: [
-        ["After long use, a key can be replaced by a fresh one.", () => paper("", "", "hide")],
-        ["Each party gets a share of the next key, beside its old share.", () => actors.forEach(a => piece(a.slots[1], "nextpiece", "next share"))],
-        ["Then each one erases its old share.", () => actors.forEach(a => a.slots[0].firstChild?.setAttribute("class", "piece gone"))],
-        ["The next key is now the key in use.", () => actors.forEach(a => { a.slots[0].textContent = ""; piece(a.slots[1], "fresh", "new share"); })] ],
-      end: "A fresh key replaced the old one. Neither was ever in one place.", fine: ok("next") && ok("both") && ok("switch") && ok("again") },
-  ];
-  for (let s = 0; s < 4; s++) {
-    const scene = script[s];
-    if (!events.some(e => e.scene === s + 1)) break;
-    tabs.forEach((t, i) => { t.className = i < s ? "done" : i === s ? "now" : ""; });
-    list.textContent = "";
-    for (const line of lines[s + 1]) list.append(el("li", BAD_LINE.test(line) ? "no" : "yes", line));
-    next.disabled = true;
-    next.textContent = "Playing…";
-    signers([]);
-    for (const [words, change] of scene.steps) {
-      caption.className = "stage-caption";
-      caption.textContent = words;
-      change();
-      await sleep(BEAT_MS);
-      if (run !== demoRun) return;
-    }
-    caption.className = `stage-caption ${scene.fine ? "yes" : "no"}`;
-    caption.textContent = scene.fine ? scene.end : "A check failed in this scene. Open the technical details below.";
-    tabs[s].className = scene.fine ? "done" : "fail";
-    if (s === 3 || !scene.fine) break;
-    next.disabled = false;
-    next.textContent = `Next: ${SCENES[s + 1]}`;
-    const since = Date.now();
-    await new Promise(go => {
-      const t = setInterval(() => { if (run !== demoRun || (demoAuto && Date.now() - since > BEAT_MS)) { clearInterval(t); go(); } }, 200);
-      next.onclick = () => { clearInterval(t); go(); };
+    (shares[n] ?? []).forEach((kind, k) => {
+      const p = sv("g", { transform: `translate(${n < 2 ? 74 : 41},${(shares[n].length > 1 ? 30 : 46) + k * 36})`, class: `piece ${kind === "old" ? `s${n + 1}` : kind}` });
+      p.append(sv("rect", { width: 118, height: 30, rx: 15 }), sv("circle", { class: "bow", cx: 18, cy: 15, r: 5.5 }), sv("path", { class: "bit", d: "M23.5 15h13M32 15v5M36.5 15v4" }),
+        sv("text", { x: 76, y: 20 }, kind === "old" ? `share ${n + 1}` : kind === "next" ? "next share" : "new share"));
+      g.append(p);
     });
-    if (run !== demoRun) return;
+    svg.append(sv("text", { class: "dev-name", x: cx, y: top - 12 }, CAST[n]), g);
   }
-  const end = events.find(e => e.kind === "end");
-  if (end) outcome.append(el("div", end.ok ? "res yes total" : "res no total", end.ok ? "All checks passed." : "A CHECK FAILED."));
-  setAuto(false);
-  next.disabled = false;
-  next.textContent = "Run it again";
-  next.onclick = () => $("b-demo").click();
+  if (paper) {
+    const doc = sv("g", { class: `doc ${paper[2] ?? ""}` });
+    doc.append(sv("rect", { x: 230, y: 214, width: 260, height: 64, rx: 12 }), sv("text", { class: "doc-title", x: 360, y: 240 }, paper[0]), sv("text", { class: "doc-state", x: 360, y: 264 }, paper[1]));
+    svg.append(doc);
+  }
+}
+
+let demoAt = null;                              // the steps of the last run and where the visitor is: { steps, lines, i }
+
+async function runDemo() {
+  const events = [], lines = { 1: [], 2: [], 3: [], 4: [] };
+  let scene = 1, stopped = null;
+  try { await demo(line => lines[scene].push(line), ev => { scene = ev.scene; events.push(ev); }); }
+  catch (e) { stopped = e; lines[scene].push(`The demo stopped: ${e.message}`); }
+  const ok = kind => events.some(e => e.kind === kind) && events.filter(e => e.kind === kind).every(e => e.ok !== false);
+  const fine = [ok("key"), ok("pair") && ok("address") && !events.some(e => e.kind === "pair" && e.changed), ok("alone") && ok("unasked"), ok("next") && ok("both") && ok("switch") && ok("again") && ok("end")];
+  const all = k => [[k], [k], [k]], msg = ["A message", "not signed yet"], done = ["A message", "signed ✓", "yes"];
+  // [scene, the sentence, the picture, true if this is what the scene showed]
+  const steps = [
+    [1, "Three parties: two boards and this browser. There is no key yet.", {}],
+    [1, "Together they make a key. Each ends up with one share of it.", { shares: all("old") }],
+    [1, "Three shares exist. The whole key never did.", { shares: all("old"), paper: ["The whole key", "was never put together", "ghost"] }, true],
+    [2, "Here is a message that needs a signature.", { shares: all("old"), paper: msg }],
+    [2, "Board 1 and Board 2 each approve. Each uses only its own share.", { shares: all("old"), paper: msg, signers: [0, 1] }],
+    [2, "Signed. Anyone can check that the signature is valid.", { shares: all("old"), paper: done, signers: [0, 1] }],
+    [2, "Board 2 and this browser can sign too. Any two shares will do.", { shares: all("old"), paper: done, signers: [1, 2] }, true],
+    [3, "Now Board 1 tries to sign on its own.", { shares: all("old"), paper: msg, signers: [0] }],
+    [3, "Refused. One share alone can do nothing.", { shares: all("old"), paper: ["A message", "not signed ✗", "no"], signers: [0], refused: true }, true],
+    [4, "After long use, a key can be replaced by a fresh one.", { shares: all("old") }],
+    [4, "Each party gets a share of the next key, beside its old share.", { shares: [["old", "next"], ["old", "next"], ["old", "next"]] }],
+    [4, "Then each one erases its old share.", { shares: all("next") }],
+    [4, "The new key is in use. Neither key was ever in one place.", { shares: all("new") }, true],
+  ].filter(([n]) => n === 1 || fine.slice(0, n - 1).every(Boolean));   // a scene that failed is the last one shown
+  demoAt = { steps, lines, fine, i: 0 };
+  showDemo();
+  if (stopped) throw stopped;
+}
+
+function showDemo() {
+  const caption = $("demo-caption"), tabs = [...$("demo-scenes").children], list = $("demo-lines");
+  const start = $("b-demo"), back = $("b-demo-back"), next = $("b-demo-next");
+  if (!demoAt) {                                // before the first run
+    drawDemo();
+    caption.className = "stage-caption";
+    caption.textContent = NO_KEY;
+    back.hidden = next.hidden = true;
+    $("demo-count").textContent = "";
+    return;
+  }
+  const { steps, lines, fine, i } = demoAt, [scene, words, picture, shows] = steps[i], last = i === steps.length - 1;
+  drawDemo(picture);
+  const good = fine[scene - 1];
+  caption.className = `stage-caption${shows ? (good ? " yes" : " no") : ""}`;
+  caption.textContent = shows && !good ? "A check failed in this scene. Open the technical details below." : words + (last && shows && good && scene === 4 ? " All checks passed." : "");
+  tabs.forEach((t, k) => { t.className = k < scene - 1 || (k === scene - 1 && shows) ? (fine[k] ? "done" : "fail") : k === scene - 1 ? "now" : ""; });
+  list.textContent = "";
+  for (const line of lines[scene]) list.append(el("li", BAD_LINE.test(line) ? "no" : "yes", line));
+  $("demo-count").textContent = `Step ${i + 1} of ${steps.length}`;
+  back.hidden = false; back.disabled = i === 0;
+  next.hidden = last;
+  start.hidden = !last;
+  start.textContent = "Run it again";
+  if (!last) next.textContent = shows ? `Next: ${SCENES[scene]}` : "Next";
 }
 
 // ---------------------------------------------------------------- the firmware file check
@@ -1585,6 +1556,9 @@ async function start() {
   $("b-keygen").onclick = guard(createKey);
   $("b-sign").onclick = guard(signMessage);
   $("b-demo").onclick = guard(runDemo);
+  $("b-demo-next").onclick = () => { if (demoAt && demoAt.i < demoAt.steps.length - 1) { demoAt.i++; showDemo(); } };
+  $("b-demo-back").onclick = () => { if (demoAt?.i) { demoAt.i--; showDemo(); } };
+  showDemo();
   $("b-btc-check").onclick = guard(async () => { try { await coins(); out("btc-out", ""); } catch (e) { out("btc-out", `Could not check: ${e.message}`, "bad"); throw e; } });
   $("b-btc-send").onclick = guard(sendBitcoin);
   $("b-nostr").onclick = guard(postNote);

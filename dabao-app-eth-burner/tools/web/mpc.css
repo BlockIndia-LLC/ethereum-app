@@ -54,12 +54,7 @@ details.step[open] > summary { margin-bottom: 10px; }
 .hero { padding: 22px 22px 18px; border-color: var(--accent); }
 .hero h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.15; }
 .hero .lead { font-size: 18px; margin: 0 0 14px; }
-.trio { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
-.trio .share { font-size: 13px; padding: 4px 12px; }
-.trio-to { color: var(--muted); font-weight: 600; }
-.sig { font-size: 13px; font-weight: 700; padding: 4px 12px; border-radius: 999px; background: var(--ok); color: var(--bg); }
-.hero button { font-size: 17px; padding: 12px 22px; }
-.jump { margin-left: 6px; font-size: 14px; }
+.jump { font-size: 14px; }
 .proof { margin: 10px 0 0; }
 .checks { list-style: none; margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; background: var(--inset); border: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
 .checks:empty { display: none; }
@@ -118,70 +113,48 @@ h2.group { margin: 30px 2px 10px; font-size: 14px; letter-spacing: .08em; text-t
   .hero h1 { font-size: 24px; }
 }
 
-/* the demo, played back as four scenes */
+/* the demo: four scenes, clicked through one step at a time */
 .stage { margin: 14px 0 0; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--inset); }
-.stage[hidden] { display: none; }
-.scenes { list-style: none; counter-reset: sc; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 10px; padding: 0; }
+.scenes { list-style: none; counter-reset: sc; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 14px; padding: 0; }
 .scenes li { counter-increment: sc; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); font-size: 13.5px; font-weight: 600; text-align: center; }
 .scenes li::before { content: counter(sc) ". "; }
 .scenes li.now { border-color: var(--accent); color: var(--text); background: var(--panel); }
 .scenes li.done { border-color: var(--ok); color: var(--ok); }
 .scenes li.done::before { content: "\2713  "; }
 .scenes li.fail { border-color: var(--bad); color: var(--bad); }
-.stage-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
-.stage-go button { margin: 0; font-size: 15px; padding: 9px 18px; min-width: 190px; }
-.stage-go button.quiet { min-width: 140px; }
-.stage-go button.on { background: var(--panel); border-style: dashed; }
-.stage-caption { margin: 0 0 8px; font-size: 19px; font-weight: 600; min-height: 58px; text-align: center; }
+.stage-caption { margin: 0 auto 6px; max-width: 620px; font-size: 20px; font-weight: 600; line-height: 1.3; min-height: 54px; text-align: center; }
 .stage-caption.yes { color: var(--ok); font-weight: 700; }
 .stage-caption.no { color: var(--bad); font-weight: 700; }
-.pic { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto 8px; font-family: inherit; }
+.stage-go { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin: 4px 0 12px; }
+.stage-go button { margin: 0; font-size: 17px; padding: 11px 22px; min-width: 200px; }
+.stage-go button.quiet { min-width: 90px; }
+.stage-go button[hidden] { display: none; }
+.stage-go .note { min-width: 96px; }
+.pic { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto; font-family: inherit; }
 .pic text { text-anchor: middle; fill: var(--text); }
-.pic .dev-name { font-size: 15px; font-weight: 700; }
-.pic .dev-state { font-size: 12.5px; font-weight: 600; fill: var(--accent); }
-.pic .dev-state.no { fill: var(--bad); }
+.pic .dev-name { font-size: 16px; font-weight: 700; }
 .pic .pcb { fill: var(--mask); stroke: var(--mask-edge); stroke-width: 3; }
 .pic .usb { fill: var(--metal); }
-.pic .pin, .pic .pad { fill: var(--gold); }
-.pic .soc { fill: var(--soc); stroke: var(--metal); stroke-width: 1; }
-.pic .soc-t { font-size: 11px; fill: var(--silk); }
-.pic .pad-t { font-size: 10px; fill: var(--silk); text-anchor: start; }
+.pic .pin { fill: var(--gold); }
+.pic .soc { fill: var(--soc); stroke: var(--metal); stroke-width: 1.5; }
 .pic .win { fill: var(--panel); stroke: var(--line); stroke-width: 3; }
 .pic .winbar { stroke: var(--line); stroke-width: 2; }
 .pic .windot { fill: var(--muted); }
-.pic .win-t { fill: var(--muted); }
-.pic .dev { transition: opacity .3s; }
-.pic .dev.on .pcb, .pic .dev.on .win { stroke: var(--accent); stroke-width: 4; }
-.pic .dev.refused .pcb, .pic .dev.refused .win { stroke: var(--bad); stroke-width: 4; }
-.pic .dev.refused { animation: shake .5s; }
-.pic .wire { stroke: transparent; stroke-width: 4; stroke-linecap: round; transition: stroke .4s; }
+.pic .dev.on .pcb, .pic .dev.on .win { stroke: var(--accent); stroke-width: 5; }
+.pic .dev.refused .pcb, .pic .dev.refused .win { stroke: var(--bad); stroke-width: 5; }
+.pic .wire { stroke-width: 5; stroke-linecap: round; }
 .pic .wire.on { stroke: var(--accent); }
-.pic .wire.bad { stroke: var(--bad); }
-.pic .doc { transition: opacity .4s; } .pic .doc.hide { opacity: 0; }
+.pic .wire.bad { stroke: var(--bad); stroke-dasharray: 4 12; }
 .pic .doc rect { fill: var(--panel); stroke: var(--line); stroke-width: 2; }
-.pic .doc-title { font-size: 14px; font-weight: 700; }
-.pic .doc-state { font-size: 13.5px; fill: var(--muted); }
-.pic .doc.yes rect { stroke: var(--ok); stroke-width: 3; } .pic .doc.yes .doc-state { fill: var(--ok); font-weight: 700; }
-.pic .doc.no rect { stroke: var(--bad); stroke-width: 3; } .pic .doc.no .doc-state { fill: var(--bad); font-weight: 700; }
-.pic .doc.ghost rect { stroke-dasharray: 6 6; } .pic .doc.ghost .doc-title { fill: var(--muted); text-decoration: line-through; }
-.pic .piece { transform-box: fill-box; transform-origin: center; }
+.pic .doc-title { font-size: 15px; font-weight: 700; }
+.pic .doc-state { font-size: 15px; fill: var(--muted); }
+.pic .doc.yes rect { stroke: var(--ok); stroke-width: 4; } .pic .doc.yes .doc-state { fill: var(--ok); font-weight: 700; }
+.pic .doc.no rect { stroke: var(--bad); stroke-width: 4; } .pic .doc.no .doc-state { fill: var(--bad); font-weight: 700; }
+.pic .doc.ghost rect { stroke-dasharray: 7 7; } .pic .doc.ghost .doc-title { fill: var(--muted); text-decoration: line-through; }
 .pic .piece rect { fill: var(--inset); stroke: var(--share, var(--ok)); stroke-width: 3; }
-.pic .piece text { font-size: 12px; font-weight: 700; }
-.pic .piece.nextpiece rect { stroke: var(--ok); stroke-dasharray: 5 4; }
-.pic .piece.fresh rect { fill: var(--ok); stroke: var(--ok); } .pic .piece.fresh text { fill: var(--bg); }
-.pic .piece.pop { animation: pop .45s ease-out; }
-.pic .piece.gone { opacity: 0; transform: scale(.5); transition: opacity .9s, transform .9s; }
-.outcome { min-height: 46px; align-items: center; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
-.res { padding: 3px 0 3px 26px; position: relative; overflow-wrap: anywhere; animation: pop .35s ease-out; }
-.res::before { position: absolute; left: 2px; font-weight: 700; }
-.res.yes::before { content: "\2713"; color: var(--ok); }
-.res.no::before { content: "\2717"; color: var(--bad); }
-.res.no { color: var(--bad); font-weight: 600; }
-.res.total { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); font-weight: 700; font-size: 16px; }
-.res.total.yes { color: var(--ok); }
-@keyframes pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
-@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
-@keyframes flow { to { stroke-dashoffset: -18; } }
-@keyframes pulse { 50% { opacity: .35; } }
-@media (max-width: 640px) { .scenes { grid-template-columns: repeat(2, 1fr); } .stage-go button { min-width: 0; flex: 1; } }
-@media (prefers-reduced-motion: reduce) { .pic .piece.pop, .res, .pic .dev.refused, .pic .wire.on, .pic .dev.on .pad { animation: none; } .pic .piece.gone { transition: none; } }
+.pic .piece .bow { fill: none; stroke: var(--share, var(--ok)); stroke-width: 2.5; }
+.pic .piece .bit { fill: none; stroke: var(--share, var(--ok)); stroke-width: 2.5; stroke-linecap: round; }
+.pic .piece text { font-size: 13px; font-weight: 700; }
+.pic .piece.next rect { stroke-dasharray: 6 4; }
+.pic .piece.new rect { fill: var(--ok); } .pic .piece.new text { fill: var(--bg); } .pic .piece.new .bow, .pic .piece.new .bit { stroke: var(--bg); }
+@media (max-width: 640px) { .scenes { grid-template-columns: repeat(2, 1fr); } .stage-go button { min-width: 0; flex: 1; } .stage-caption { font-size: 17px; } }
