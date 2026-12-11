@@ -137,6 +137,29 @@
     <p class="note">The two parties ticked in step 3 sign. The note goes to the relays nos.lol and relay.primal.net, which learn the account, the note and your network address. This is one key used two ways: the Bitcoin address in step 4 comes from an adjusted form of it, so a signature for one is no use for the other, but anyone can work out that the account and the address belong together, and the same shares control both. A separate key for each is the next step. Use it for test posts only.</p>
   </section>
 
+  <section id="rotate">
+    <h2>6. Change to a new key</h2>
+    <p>A key that has been in use for a long time can be replaced by a fresh one, without ever putting the old or the new key in one place. The parties at this computer make the next key beside the one in use, try it, move the coins to it, and only then let go of the old one.</p>
+    <dl class="kv">
+      <dt>Next key</dt>
+      <dd><code id="rot-key">none yet</code></dd>
+      <dt>Its address</dt>
+      <dd><code id="rot-addr">none yet</code></dd>
+    </dl>
+    <div id="rot-state" class="note"></div>
+    <p><b>A.</b> Every party stores a share of a next key. The key in use is not touched and still signs.<br>
+      <button id="b-rot-new">Create the next key</button></p>
+    <p><b>B.</b> The two parties ticked in step 3 sign a test message with the next key, to see that it works before anything depends on it.<br>
+      <button id="b-rot-test" class="quiet">Test the next key</button></p>
+    <p><b>C.</b> The coins at the address of step 4 move to the next key's address. The key in use signs this, once per coin. A board with a display shows the amount going to <i>this board's next key</i>.<br>
+      <button id="b-rot-move">Move the coins to the next key</button></p>
+    <p><b>D.</b> Every party makes the next key the one in use and erases its share of the old key.<br>
+      <button id="b-rot-use">Use the next key and erase the old one</button></p>
+    <div class="warn">Step D cannot be undone. Whatever the old key still controls is lost with it: coins left at its address on any network, and its Nostr account of step 5, which does not move to the new key.</div>
+    <div id="rot-out" class="out"></div>
+    <p class="note">All parties must be at this computer, as for creating a key. Boards need firmware 0.14.0, which keeps two shares side by side. Moving coins takes up to 8 coins at a time.</p>
+  </section>
+
   <section id="firmware">
     <h2>The Seedless Remote MPC signer firmware <span class="tag">optional</span></h2>
     <p class="note">You do not need this to try the page: the demo below runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files. There are two builds. A board with a small display wired to it takes 0.11.0 and shows what it is asked to sign before you touch it. A board without a display takes 0.10.0. The two sign together.</p>

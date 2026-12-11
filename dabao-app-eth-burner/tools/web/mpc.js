@@ -452,6 +452,7 @@ function render() {
     row("Software", p.version || "–");
     row("Holds", p.share ? `share ${p.share} of ${p.of}` : "no share");
     if (p.key) { row("Shared key", hex(p.key), true); row("Setup check", p.check, true); }
+    if (p.next) { row("Next key", hex(p.next.key), true); row("Its setup check", p.next.check, true); }
     card.append(dl);
     if (p.kind === "board") {
       if (p.nick && nickId(p) && nicks()[nickId(p)] !== p.nick) setNick(p, p.nick);   // a new key: keep the colour
@@ -504,6 +505,7 @@ function render() {
   $("b-demo").disabled = busy;
   renderFar();
   renderBitcoin().catch(e => log(`bitcoin: ${e.message}`));
+  renderRotate().catch(e => log(`new key: ${e.message}`));
   if (!busy) setState(boards.length ? "ready" : "none", boards.length ? `${boards.length} board${boards.length > 1 ? "s" : ""} + this browser` : "This browser only");
 }
 
@@ -1082,6 +1084,144 @@ async function sendBitcoin() {
   } catch (e) { if (viaFar) flowFail(e.message); out("btc-out", `Not sent: ${e.message}`, "bad"); throw e; }
 }
 
+// ---------------------------------------------------------------- changing to a new key
+// The parties at this computer make a next key beside the one in use, try it, move the coins to its
+// address (signed with the key in use), and only then put it in use, which erases the old shares.
+// Every step asks each board's owner. Nothing here needs the old key to leave the boards.
+const MOVE_MOST = 8;                            // coins moved in one transaction: each needs a touch per board
+let rot = null;                                 // { key, check, q, address } of the next key the parties here agree on
+
+// The next key of the parties here, if they agree on one. A party that already changed holds it as
+// its key in use: that is a change half done, and it can be finished.
+function nextHere() {
+  const list = here(), waiting = list.filter(p => p.next);
+  if (!waiting.length) return null;
+  const key = hex(waiting[0].next.key), check = waiting[0].next.check;
+  const agreed = waiting.every(p => hex(p.next.key) === key && p.next.check === check)
+    && list.every(p => p.next || (p.key && hex(p.key) === key && p.check === check));
+  return { key, check, agreed, waiting, half: waiting.length < list.length };
+}
+
+async function renderRotate() {
+  const list = here(), holders = list.filter(p => p.share), n = nextHere();
+  const old = list.filter(p => !p.twoKeys);
+  if (!n?.agreed) rot = null;
+  else if (!rot || rot.key !== n.key) { const q = await taprootOutputKey(unhex(n.key).subarray(1)); rot = { key: n.key, check: n.check, q, address: p2trAddress(q) }; }
+  $("rot-key").textContent = rot ? `${rot.key} (${rot.check})` : "none yet";
+  $("rot-addr").textContent = rot ? rot.address : "none yet";
+  const state = $("rot-state");
+  state.className = "note";
+  if (far?.role === "guest") state.textContent = "A new key is made where all its parties are: not from this window.";
+  else if (holders.length < 2 || holders.length < list.length) state.textContent = "The parties at this computer need a shared key first (step 2).";
+  else if (old.length) state.textContent = `${old.map(label).join(" and ")} can't hold a second key: ${old.length > 1 ? "they need" : "it needs"} firmware 0.14.0.`;
+  else if (n && !n.agreed) { state.className = "bad"; state.textContent = "The parties here hold different next keys. Create the next key again (step A)."; }
+  else if (n?.half) { state.className = "bad"; state.textContent = `The change is half done: ${n.waiting.map(label).join(" and ")} still ${n.waiting.length > 1 ? "have" : "has"} to change (step D).`; }
+  else state.textContent = n ? "A next key is stored beside the key in use. Nothing has changed yet." : "";
+  const can = !busy && far?.role !== "guest" && !old.length && holders.length === list.length && list.length >= 2 && list.length <= 3;
+  $("b-rot-new").disabled = !can || !!n?.half;
+  $("b-rot-test").disabled = !can || !rot || !!n?.half;
+  $("b-rot-move").disabled = !can || !rot || !btc || !!n?.half;
+  $("b-rot-use").disabled = !can || !rot;
+}
+
+// The two parties ticked in step 3, which must both be at this computer for these steps.
+function tickedHere() {
+  const names = [...$("signers").querySelectorAll("input:checked")].map(i => i.value);
+  const pair = here().filter(p => names.includes(p.name));
+  if (pair.length !== 2) throw new Error("tick exactly two parties in step 3, both at this computer");
+  return pair;
+}
+
+async function rotNew() {
+  const list = here();
+  if (list.some(p => p.next) && !confirm("These parties already hold a next key. This puts another in its place. The key in use is not touched. Go on?")) return;
+  out("rot-out", "Working…");
+  try {
+    const { key, check } = await keygen(list, turn, true);
+    out("rot-out", `A next key was created between ${list.length} parties and stored beside the key in use.\nPublic key ${key}\nAll parties report the same ${check}.\nNothing has changed yet: the key in use still signs.`, "good");
+    log(`next key ${key}, ${check}`);
+  } catch (e) { out("rot-out", `No next key was created: ${e.message}`, "bad"); throw e; }
+}
+
+async function rotTest() {
+  out("rot-out", "Working…");
+  try {
+    const pair = tickedHere(), text = "A test of the next key", message = utf8(text);
+    const signature = await sign(pair[0], pair[1], message, turn, false, { text }, true);
+    const ok = await bip340Verify(unhex(rot.key).subarray(1), message, signature);
+    const other = await bip340Verify(pair[0].key.subarray(1), message, signature);
+    if (!ok || other) throw new Error("the signature is not one of the next key");
+    out("rot-out", `The next key signs. Signed by ${label(pair[0])} and ${label(pair[1])} with their shares of it.\nSignature: ${hex(signature)}\nChecked by this page with separate arithmetic: VALID for the next key, and not for the key in use.`, "good");
+    log(`next key test signature ${hex(signature)} valid`);
+  } catch (e) { out("rot-out", `The test did not pass: ${e.message}`, "bad"); throw e; }
+}
+
+// One transaction that spends the coins of the key in use and pays the next key's address. Each
+// coin is its own signature, so each board is touched once per coin.
+export async function moveTx(list, fromScript, toScript, rate) {
+  const picked = [...list].sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0)).slice(0, MOVE_MOST);
+  const tx = {
+    version: 2, locktime: 0,
+    inputs: picked.map(c => ({ txid: c.txid, vout: c.vout, sequence: 0xfffffffd, witness: [new Uint8Array(64)] })),
+    outputs: [{ value: 0n, script: toScript }],
+  };
+  const total = picked.reduce((a, c) => a + c.value, 0n), fee = BigInt(vsize(tx)) * rate;
+  if (total < fee + DUST) throw new Error(`the coins (${total} satoshi) are too small to pay the fee (${fee})`);
+  tx.outputs[0].value = total - fee;
+  return { tx, total, fee, spent: picked.map(c => ({ value: c.value, script: fromScript })), left: list.length - picked.length };
+}
+
+async function rotMove() {
+  out("rot-out", "Looking for coins…");
+  try {
+    const pair = tickedHere();
+    const list = await coins();
+    if (!list.length) throw new Error("the address of the key in use has no coins: there is nothing to move");
+    const { tx, total, fee, spent, left } = await moveTx(list, p2trScript(btc.q), p2trScript(rot.q), await feeRate());
+    const net = $("net").value, n = tx.inputs.length;
+    for (let i = 0; i < n; i++) {
+      const sighash = await taprootSighash(tx, i, spent);
+      out("rot-out", `Moving ${total} satoshi in ${n} coin${n > 1 ? "s" : ""} to ${rot.address}, fee ${fee}.\nSigning coin ${i + 1} of ${n}: each board asks for a touch…`);
+      const about = { btc: { net, tx: hex(serialize(tx, false)), index: i, spent: spent.map(c => ({ value: String(c.value), script: hex(c.script) })) } };
+      const signature = await sign(pair[0], pair[1], sighash, turn, true, about);
+      if (!(await bip340Verify(btc.q, sighash, signature))) throw new Error("a signature is not one for the old address; nothing was sent");
+      tx.inputs[i].witness = [signature];
+    }
+    const id = await txid(tx);
+    const sent = await reach("/api/tx", { method: "POST", body: hex(serialize(tx)) });
+    const reply = (await sent.text()).trim();
+    if (!sent.ok) throw new Error(`the network refused the transaction: ${reply}`);
+    if (reply !== id) throw new Error(`the network reports another transaction id (${reply}) than this page computed (${id})`);
+    const box = $("rot-out");
+    box.textContent = "";
+    const link = el("a", "", `${API()}/tx/${id}`);
+    link.href = `${API()}/tx/${id}`; link.target = "_blank"; link.rel = "noopener";
+    box.append(el("span", "good", `Accepted by the Bitcoin ${net} network: ${total - fee} satoshi now belong to the next key's address.\nSigned by ${label(pair[0])} and ${label(pair[1])} with the key in use.${left ? `\n${left} more coin${left > 1 ? "s are" : " is"} still at the old address: run this step again.` : ""}\nTransaction: `), link);
+    log(`bitcoin ${net}: moved ${total - fee} satoshi to the next key, transaction ${id}`);
+  } catch (e) { out("rot-out", `Not moved: ${e.message}`, "bad"); throw e; }
+}
+
+async function rotUse() {
+  const n = nextHere();
+  if (!n?.agreed) return;
+  let left = "This page could not check whether the old address still holds coins.";
+  if (btc && !n.half) {
+    try { const list = await coins(); left = list.length ? `THE OLD ADDRESS STILL HOLDS ${list.reduce((a, u) => a + u.value, 0n)} SATOSHI. They will be lost.` : "The old address holds no coins on this network."; }
+    catch (e) { /* said above */ }
+  } else if (n.half) left = "The change is half done; this finishes it.";
+  if (!confirm(`${left}\n\nEvery party here now erases its share of the key in use, for good, and uses the next key instead. Coins on any network and the Nostr account of the old key are lost with it.\n\nGo on?`)) return;
+  out("rot-out", "Working…");
+  const done = [];
+  try {
+    for (const p of n.waiting) { await useNext(p, turn); done.push(label(p)); }
+    out("rot-out", `The new key is in use. Each party erased its share of the old key.\nPublic key ${n.key}\nSetup check ${n.check}`, "good");
+    log(`changed to key ${n.key}`);
+  } catch (e) {
+    out("rot-out", `${done.length ? `Changed: ${done.join(", ")}. Then it stopped` : "Nothing was changed"}: ${e.message}${done.length ? "\nThe others still hold both keys. Run this step again to finish." : ""}`, "bad");
+    throw e;
+  }
+}
+
 // ---------------------------------------------------------------- a public note (Nostr)
 // The shared key is also a Nostr account: its x-only public key is the account, and a note is an
 // event whose id two shares sign. Signed for the key itself, not for its Taproot output key, so a
@@ -1233,6 +1373,10 @@ async function start() {
   $("b-btc-check").onclick = guard(async () => { try { await coins(); out("btc-out", ""); } catch (e) { out("btc-out", `Could not check: ${e.message}`, "bad"); throw e; } });
   $("b-btc-send").onclick = guard(sendBitcoin);
   $("b-nostr").onclick = guard(postNote);
+  $("b-rot-new").onclick = guard(rotNew);
+  $("b-rot-test").onclick = guard(rotTest);
+  $("b-rot-move").onclick = guard(rotMove);
+  $("b-rot-use").onclick = guard(rotUse);
   $("net").onchange = () => { $("btc-coins").textContent = "not checked yet"; render(); };
   $("b-invite").onclick = () => invite().catch(e => log(`remote: ${e.message}`));
   $("b-hangup").onclick = hangUp;
