@@ -25,24 +25,53 @@
 <main>
   <div id="prompt" class="prompt" hidden></div>
 
-  <section>
-    <h2>A wallet with no seed phrase</h2>
-    <p>One signing key is split into shares. Each share lives in a different place: a Dabao board, a second board, this browser. <b>Any two shares sign together. One share alone can do nothing.</b></p>
-    <p class="note">The whole key never exists anywhere, not even while it is being created, so there is nothing to write down and nothing a thief can copy from one place. The signature that comes out is an ordinary one (Schnorr, BIP-340, the kind Bitcoin Taproot uses).</p>
+  <section class="hero">
+    <h1>A wallet with no seed phrase</h1>
+    <p class="lead">One signing key is split into three shares, kept in three places. <b>Any two sign together. One alone can do nothing.</b></p>
+    <div class="trio" aria-hidden="true">
+      <span class="share s1">share 1 · a Dabao board</span>
+      <span class="share s2">share 2 · a second board</span>
+      <span class="share s3">share 3 · this browser</span>
+      <span class="trio-to">any two →</span>
+      <span class="sig">one ordinary signature</span>
+    </div>
+    <button id="b-demo">Run the three-party demo</button>
+    <a class="jump" href="#s1">I have boards: go to step 1</a>
+    <p class="note">The demo needs no boards. Three parties run in this page, with the same code the boards run, and nothing is stored.</p>
+    <ol id="demo-out" class="checks"></ol>
+    <p class="note proof">On real boards: <a href="https://mempool.space/testnet4/tx/5496c10e3d38954b2c12cee7f55f0b87a2e1b6a0b14a16d847c86388ec6deec1" target="_blank" rel="noopener">a payment on Bitcoin's Testnet4, signed by two Dabao boards</a>, which moved the coins from an old shared key to a new one.</p>
+    <details class="more">
+      <summary>More about this</summary>
+      <p class="note">The whole key never exists anywhere, not even while it is being created, so there is nothing to write down and nothing a thief can copy from one place. The signature that comes out is an ordinary one (Schnorr, BIP-340, the kind Bitcoin Taproot uses).</p>
+    </details>
   </section>
 
-  <section>
+  <h2 class="group">With real boards: six steps</h2>
+  <nav id="stepbar" class="stepbar" aria-label="Steps">
+    <a href="#s1" data-step="1"><b>1</b> Boards</a>
+    <a href="#s2" data-step="2"><b>2</b> Key</a>
+    <a href="#s3" data-step="3"><b>3</b> Sign</a>
+    <a href="#s4" data-step="4"><b>4</b> Bitcoin</a>
+    <a href="#s5" data-step="5"><b>5</b> Note</a>
+    <a href="#s6" data-step="6"><b>6</b> New key</a>
+  </nav>
+
+  <section id="s1" class="stepbox">
     <h2>1. Who holds a share</h2>
     <div id="parties" class="parties"></div>
     <button id="b-add">Add a Dabao board</button>
     <button id="b-refresh" class="quiet">Read again</button>
     <p id="add-msg" class="bad" hidden></p>
     <p id="agree" class="note"></p>
-    <p class="note">A board needs the <a href="#firmware">Seedless Remote MPC signer firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it. Boards look alike: the share number is what tells them apart, so a sticker with its share number on each board helps.</p>
+    <details class="more">
+      <summary>More about this</summary>
+      <p class="note">A board needs the <a href="#firmware">Seedless Remote MPC signer firmware</a>. Close other tabs that talk to the board, such as the Workbench, first. This browser's share is kept in this browser's storage for this site: it is not sealed in a chip like a board's share, and clearing site data deletes it. Boards look alike: the share number is what tells them apart, so a sticker with its share number on each board helps.</p>
+    </details>
   </section>
 
   <section id="remote">
-    <h2>A signer in another place <span class="tag">optional</span></h2>
+    <details id="remote-box" class="step">
+    <summary><h2>A signer in another place <span class="tag">optional</span></h2></summary>
     <div id="far-host">
       <p>The two shares that sign do not have to be in one room. If someone else holds a share of this key on their own board, invite them: their board stays with them, and nothing is signed until they read the request on their own screen and approve it.</p>
       <button id="b-invite" class="quiet">Invite a signer in another place</button>
@@ -81,88 +110,127 @@
       </table>
     </details>
     <p class="note">The two pages talk through public Nostr relays (nos.lol and relay.primal.net). Every note is encrypted with a key from the link, so a relay cannot read or forge one; it can only delay or drop it, and it sees each side's network address. Both pages must stay open, and each board must stay plugged in, until the signature is done. Creating a key still happens with all its parties at one computer.</p>
-  </section>
-
-  <section>
-    <details id="keygen-box" class="step" open>
-      <summary><h2>2. Create a shared key</h2> <span id="keygen-sum" class="note"></span></summary>
-      <p>Every party listed above gets one share of a new key. Any two of them will be able to sign.</p>
-      <div class="warn">This replaces the share each party holds now. A key that loses two of its shares is gone for good.</div>
-      <button id="b-keygen">Create a new shared key</button>
-      <div id="keygen-out" class="out"></div>
     </details>
   </section>
 
-  <section>
+  <section id="s2" class="stepbox">
+    <details id="keygen-box" class="step" open>
+      <summary><h2>2. Create a shared key</h2> <span id="keygen-sum" class="note"></span></summary>
+      <p class="lockmsg note"></p>
+      <div class="body">
+        <p>Every party listed above gets one share of a new key. Any two of them will be able to sign.</p>
+        <div class="warn">This replaces the share each party holds now. A key that loses two of its shares is gone for good.</div>
+        <button id="b-keygen">Create a new shared key</button>
+        <div id="keygen-out" class="out"></div>
+      </div>
+    </details>
+  </section>
+
+  <section id="s3" class="stepbox">
     <h2>3. Sign with two shares</h2>
-    <p>Pick the two parties that sign. A board asks for a touch; this browser signs because you clicked.</p>
-    <div id="signers" class="signers"></div>
-    <label class="note" for="msg">Message</label>
-    <input type="text" id="msg" value="Hello from a key that was never in one place" maxlength="200">
-    <button id="b-sign">Sign</button>
-    <div id="sign-out" class="out"></div>
+    <p class="lockmsg note"></p>
+    <div class="body">
+      <p>Pick the two parties that sign. A board asks for a touch; this browser signs because you clicked.</p>
+      <div id="signers" class="signers"></div>
+      <label class="note" for="msg">Message</label>
+      <input type="text" id="msg" value="Hello from a key that was never in one place" maxlength="200">
+      <button id="b-sign">Sign</button>
+      <div id="sign-out" class="out"></div>
+    </div>
+  </section>
+
+  <section id="s4" class="stepbox">
+    <h2>4. Prove it on Bitcoin's test network</h2>
+    <p class="lockmsg note"></p>
+    <div class="body">
+      <p>The shared key has an ordinary Bitcoin address. Send it free test coins, then spend them with two shares: the Bitcoin network itself checks the signature.</p>
+      <dl class="kv">
+        <dt>Network</dt>
+        <dd><select id="net"><option value="signet">Signet</option><option value="testnet4">Testnet4</option></select></dd>
+        <dt>Address</dt>
+        <dd><code id="btc-addr">create a key first</code></dd>
+        <dt>Coins</dt>
+        <dd id="btc-coins">not checked yet</dd>
+        <dt>Free test coins</dt>
+        <dd><a id="btc-faucet" href="https://signetfaucet.com/" target="_blank" rel="noopener">signetfaucet.com</a></dd>
+      </dl>
+      <label class="note" for="btc-note">A note to write into the transaction, for everyone to read</label>
+      <input type="text" id="btc-note" value="Signed by 2 of 3 Dabao shares" maxlength="60">
+      <button id="b-btc-check" class="quiet">Check for coins</button>
+      <button id="b-btc-send">Sign and send a test transaction</button>
+      <div id="btc-out" class="out"></div>
+      <details class="more">
+        <summary>More about this</summary>
+        <p class="note">Test coins are free and worth nothing. Get some from a faucet (a site that gives them away) by pasting the address there, then check here. Faucets come and go; any faucet for the chosen network that accepts a <code>tb1p</code> address will do. This is test money only: do not send real bitcoin to this address.</p>
+        <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee, and anyone can look it up. To look up coins and to send, this page talks to mempool.space, or to blockstream.info if that one can't be reached; the service learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="s5" class="stepbox">
+    <h2>5. Post a public note as this key <span class="tag">Nostr</span></h2>
+    <p class="lockmsg note"></p>
+    <div class="body">
+      <p>The same split key is also an account on Nostr, an open network for short public posts. A note goes out only when two shares sign it.</p>
+      <dl class="kv">
+        <dt>Account</dt>
+        <dd><code id="nostr-npub">create a key first</code></dd>
+      </dl>
+      <label class="note" for="nostr-text">The note. It is public, and it cannot be taken back.</label>
+      <input type="text" id="nostr-text" value="Signed by 2 of 3 shares of a key that never existed in one place. Dabao, Seedless Remote MPC signer." maxlength="280">
+      <button id="b-nostr">Sign and post the note</button>
+      <div id="nostr-out" class="out"></div>
+      <details class="more">
+        <summary>More about this</summary>
+        <p class="note">Nobody holds this account's whole key: not you, and not this page. The two parties ticked in step 3 sign. The note goes to the relays nos.lol and relay.primal.net, which learn the account, the note and your network address. This is one key used two ways: the Bitcoin address in step 4 comes from an adjusted form of it, so a signature for one is no use for the other, but anyone can work out that the account and the address belong together, and the same shares control both. A separate key for each is the next step. Use it for test posts only.</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="s6" class="stepbox">
+    <h2>6. Change to a new key</h2>
+    <p class="lockmsg note"></p>
+    <div class="body">
+      <p>Replace a key that has been in use for a long time with a fresh one. Neither key is ever in one place.</p>
+      <dl class="kv">
+        <dt>Next key</dt>
+        <dd><code id="rot-key">none yet</code></dd>
+        <dt>Its address</dt>
+        <dd><code id="rot-addr">none yet</code></dd>
+      </dl>
+      <div id="rot-state" class="note"></div>
+      <ol class="rot">
+        <li id="rot-a"><div><b>Create the next key.</b> Every party stores a share of it. The key in use is not touched and still signs.</div>
+          <button id="b-rot-new">Create the next key</button></li>
+        <li id="rot-b"><div><b>Test it.</b> The two parties ticked in step 3 sign a test message with the next key.</div>
+          <button id="b-rot-test" class="quiet">Test the next key</button></li>
+        <li id="rot-c"><div><b>Move the coins.</b> The coins of step 4 go to the next key's address. The key in use signs, once per coin.</div>
+          <button id="b-rot-move">Move the coins to the next key</button></li>
+        <li id="rot-d" class="danger"><div><b>Switch, and erase the old key.</b> Every party makes the next key the one in use and erases its share of the old key.
+          <span class="warn">This cannot be undone. Whatever the old key still controls is lost with it: coins left at its address on any network, and its Nostr account of step 5, which does not move to the new key.</span></div>
+          <button id="b-rot-use">Use the next key and erase the old one</button></li>
+      </ol>
+      <div id="rot-out" class="out"></div>
+      <details class="more">
+        <summary>More about this</summary>
+        <p class="note">The parties make the next key beside the one in use, try it, move the coins to it, and only then let go of the old one. A board with a display shows the amount going to <i>this board's next key</i>. All parties must be at this computer, as for creating a key. Boards need firmware 0.14.0, which keeps two shares side by side. Moving coins takes up to 8 coins at a time.</p>
+      </details>
+    </div>
   </section>
 
   <section>
-    <h2>4. Prove it on Bitcoin's test network</h2>
-    <p>The shared key has an ordinary Bitcoin Taproot address. Send it some free test coins, then spend them with two shares: the Bitcoin network itself checks the signature, and anyone can look the transaction up.</p>
-    <dl class="kv">
-      <dt>Network</dt>
-      <dd><select id="net"><option value="signet">Signet</option><option value="testnet4">Testnet4</option></select></dd>
-      <dt>Address</dt>
-      <dd><code id="btc-addr">create a key first</code></dd>
-      <dt>Coins</dt>
-      <dd id="btc-coins">not checked yet</dd>
-    </dl>
-    <p class="note">Test coins are free and worth nothing. Get some from a faucet (a site that gives them away: <a id="btc-faucet" href="https://signetfaucet.com/" target="_blank" rel="noopener">signetfaucet.com</a>) by pasting the address there, then check here. Faucets come and go; any faucet for the chosen network that accepts a <code>tb1p</code> address will do. This is test money only: do not send real bitcoin to this address.</p>
-    <label class="note" for="btc-note">A note to write into the transaction, for everyone to read</label>
-    <input type="text" id="btc-note" value="Signed by 2 of 3 Dabao shares" maxlength="60">
-    <button id="b-btc-check" class="quiet">Check for coins</button>
-    <button id="b-btc-send">Sign and send a test transaction</button>
-    <div id="btc-out" class="out"></div>
-    <p class="note">The two parties ticked in step 3 sign. The transaction sends the coins back to the same address, minus the network fee. To look up coins and to send, this page talks to mempool.space, or to blockstream.info if that one can't be reached; the service learns the address and the transaction, which are public anyway. Boards need firmware 0.10.0 for this step.</p>
+    <details id="log-box" class="step">
+      <summary><h2>What happened <span class="tag">log</span></h2></summary>
+      <div id="log" class="out log"></div>
+    </details>
   </section>
 
-  <section id="note">
-    <h2>5. Post a public note as this key <span class="tag">Nostr</span></h2>
-    <p>The same split key is also an account on Nostr, an open network for short public posts. A note goes out only when two shares sign it, so nobody holds this account's whole key: not you, and not this page.</p>
-    <dl class="kv">
-      <dt>Account</dt>
-      <dd><code id="nostr-npub">create a key first</code></dd>
-    </dl>
-    <label class="note" for="nostr-text">The note. It is public, and it cannot be taken back.</label>
-    <input type="text" id="nostr-text" value="Signed by 2 of 3 shares of a key that never existed in one place. Dabao, Seedless Remote MPC signer." maxlength="280">
-    <button id="b-nostr">Sign and post the note</button>
-    <div id="nostr-out" class="out"></div>
-    <p class="note">The two parties ticked in step 3 sign. The note goes to the relays nos.lol and relay.primal.net, which learn the account, the note and your network address. This is one key used two ways: the Bitcoin address in step 4 comes from an adjusted form of it, so a signature for one is no use for the other, but anyone can work out that the account and the address belong together, and the same shares control both. A separate key for each is the next step. Use it for test posts only.</p>
-  </section>
-
-  <section id="rotate">
-    <h2>6. Change to a new key</h2>
-    <p>A key that has been in use for a long time can be replaced by a fresh one, without ever putting the old or the new key in one place. The parties at this computer make the next key beside the one in use, try it, move the coins to it, and only then let go of the old one.</p>
-    <dl class="kv">
-      <dt>Next key</dt>
-      <dd><code id="rot-key">none yet</code></dd>
-      <dt>Its address</dt>
-      <dd><code id="rot-addr">none yet</code></dd>
-    </dl>
-    <div id="rot-state" class="note"></div>
-    <p><b>A.</b> Every party stores a share of a next key. The key in use is not touched and still signs.<br>
-      <button id="b-rot-new">Create the next key</button></p>
-    <p><b>B.</b> The two parties ticked in step 3 sign a test message with the next key, to see that it works before anything depends on it.<br>
-      <button id="b-rot-test" class="quiet">Test the next key</button></p>
-    <p><b>C.</b> The coins at the address of step 4 move to the next key's address. The key in use signs this, once per coin. A board with a display shows the amount going to <i>this board's next key</i>.<br>
-      <button id="b-rot-move">Move the coins to the next key</button></p>
-    <p><b>D.</b> Every party makes the next key the one in use and erases its share of the old key.<br>
-      <button id="b-rot-use">Use the next key and erase the old one</button></p>
-    <div class="warn">Step D cannot be undone. Whatever the old key still controls is lost with it: coins left at its address on any network, and its Nostr account of step 5, which does not move to the new key.</div>
-    <div id="rot-out" class="out"></div>
-    <p class="note">All parties must be at this computer, as for creating a key. Boards need firmware 0.14.0, which keeps two shares side by side. Moving coins takes up to 8 coins at a time.</p>
-  </section>
+  <h2 class="group">About this project</h2>
 
   <section id="firmware">
-    <h2>The Seedless Remote MPC signer firmware <span class="tag">optional</span></h2>
-    <p class="note">You do not need this to try the page: the demo below runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files. There are two builds of firmware 0.14.0. A board with a small display wired to it shows what it is asked to sign before you touch it. A board without a display signs on a touch alone. The two sign together. Changing to a new key (step 6) needs 0.14.0 on every board; the older builds 0.11.0 and 0.10.0 do everything else.</p>
+    <details class="step">
+    <summary><h2>The firmware for the boards</h2></summary>
+    <p class="note">You do not need this to try the page: the demo at the top runs without boards. To hold shares in real boards you need two Dabao boards, each with this firmware. You can <a href="https://github.com/BlockIndia-LLC/ethereum-app/tree/mpc-signer/dabao-app-eth-burner" rel="noopener">build it from source</a>, or use the three ready-made files. There are two builds of firmware 0.14.0. A board with a small display wired to it shows what it is asked to sign before you touch it. A board without a display signs on a touch alone. The two sign together. Changing to a new key (step 6) needs 0.14.0 on every board; the older builds 0.11.0 and 0.10.0 do everything else.</p>
     <p class="warn"><b>Installing this changes your board for good.</b> The files are signed with the public developer key. A Baochip-1x that boots a developer image erases its factory secrets and counts itself, permanently, as a developer device. It also replaces the firmware that is on the board now. This build does MPC signing only.</p>
     <ol class="steps">
       <li>Download <code>loader.uf2</code>, <code>xous.uf2</code> and <code>apps.uf2</code> of one build: <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.14.0-plain" rel="noopener">0.14.0 for a board without a display</a>, or <a href="https://github.com/BlockIndia-LLC/ethereum-app/releases/tag/shared-key-v0.14.0-display" rel="noopener">0.14.0 for a board with one</a> (a Waveshare Pico-LCD-1.3 on eight wires; the release says which).</li>
@@ -177,37 +245,30 @@
       <li>Put the board in its bootloader: hold PROG, tap RESET, release PROG. A drive named BAOCHIP shows up.</li>
       <li>Copy the three files onto that drive, one at a time, in this order: loader, xous, apps.</li>
       <li>Tap PROG once to start it. Do the same after every time you plug the board in: while the BAOCHIP drive shows, the board is waiting, not signing.</li>
-      <li>Do the same for the second board, then click "Add a Dabao board" above, once for each board.</li>
+      <li>Do the same for the second board, then click "Add a Dabao board" in step 1, once for each board.</li>
     </ol>
     <p class="note">The check compares each file's fingerprint (SHA-256) with the published one, inside your browser; the files are not sent anywhere. It shows that your download is the published file, not that the file matches the source: these builds cannot be reproduced byte for byte yet.</p>
+    </details>
   </section>
 
   <section id="why-bitcoin">
-    <h2>Why Bitcoin, and not Ethereum?</h2>
+    <details class="step">
+    <summary><h2>Why Bitcoin, and not Ethereum?</h2></summary>
     <p>This project began as an Ethereum signer. The shared key went to Bitcoin because of the kind of signature each network accepts.</p>
     <p class="note">An ordinary Ethereum account accepts one kind of signature only, called ECDSA. Bitcoin Taproot and Nostr accept another kind, called Schnorr. The method used here to split a key (FROST) makes Schnorr signatures. So Bitcoin and Nostr take them as they are, and an ordinary Ethereum account does not.</p>
     <p class="note">A key can be split for ECDSA too, but that takes more rounds between the signers and much heavier mathematics, with more places to go wrong. Schnorr splits simply: simply enough to run on a small open chip, and to be checked there.</p>
     <p class="note">Ethereum is not ruled out. An Ethereum account can be a smart contract with its own rules, and such a contract can be made to accept a Schnorr signature. The same boards could then control it. That is not built.</p>
+    </details>
   </section>
 
   <section id="next">
-    <h2>What could come next <span class="tag">not built</span></h2>
+    <details class="step">
+    <summary><h2>What could come next <span class="tag">not built</span></h2></summary>
     <p>Today a lost share cannot be replaced: the key keeps working with the two shares that are left, but there is no way back to three. Two features would change that.</p>
     <p class="note"><b>Replace a lost share.</b> The two holders that are left help a new board to a share of the same key. The whole key is still never in one place, and the Bitcoin address and the Nostr account stay as they are. This does not cancel the lost share: a board that was stolen, not broken, still holds one.</p>
     <p class="note"><b>Renew all shares.</b> Every holder gets a new share of the same key, and the old shares stop working. That is what makes a stolen board's share useless, again with the same key and address.</p>
     <p class="note">Both are in the FROST library this signer already uses, so neither needs new cryptography. Neither has been tried here, in code or on a board.</p>
-  </section>
-
-  <section>
-    <h2>Try it without boards</h2>
-    <p>Three parties that all run in this page make a key and sign, with the same code the boards run. Nothing is stored.</p>
-    <button id="b-demo" class="quiet">Run the three-party demo</button>
-    <div id="demo-out" class="out"></div>
-  </section>
-
-  <section>
-    <h2>What happened</h2>
-    <div id="log" class="out log"></div>
+    </details>
   </section>
 </main>
 

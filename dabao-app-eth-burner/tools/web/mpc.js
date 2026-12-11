@@ -420,7 +420,30 @@ function out(id, text, cls) {
 
 function setState(state, text) { document.body.dataset.state = state; $("st").textContent = text; }
 
-// Shown while a board waits for its owner.
+// Shown while a board waits for its owner: which board, what for, and how long is left.
+const TOUCH_S = 15;                             // the board waits this long for a touch
+let promptTimer = null;
+function prompt(title, sub, colour, seconds) {
+  const box = $("prompt");
+  clearInterval(promptTimer);
+  box.textContent = "";
+  box.className = "prompt" + (colour ? ` c-${colour.toLowerCase()}` : "");
+  const words = el("div", "prompt-words");
+  words.append(el("div", "prompt-title", title), el("div", "prompt-sub", sub));
+  box.append(words);
+  if (seconds) {
+    const left = el("div", "prompt-secs", String(seconds)), bar = el("div", "prompt-bar");
+    bar.append(el("div"));
+    box.append(left, bar);
+    const end = Date.now() + seconds * 1000;
+    promptTimer = setInterval(() => {
+      if (box.hidden) { clearInterval(promptTimer); return; }
+      left.textContent = String(Math.max(0, Math.ceil((end - Date.now()) / 1000)));
+    }, 250);
+  }
+  box.hidden = false;
+}
+
 function turn(p, what) {
   const box = $("prompt");
   if (far?.role === "host" && far.flow) {
@@ -429,16 +452,40 @@ function turn(p, what) {
     else if (far.flow[2].state === "now") { flowSet(2, "done"); flowSet(3, "now"); }
   }
   if (p && p.kind === "board") {
-    box.textContent = `Touch now: ${label(p)}, plugged into this computer (${what})`;
-    box.hidden = false;
+    prompt(`Touch now: ${label(p)}`, `Plugged into this computer. To ${what}.`, nick(p), TOUCH_S);
     setState("touch", "Touch your board");
   } else if (p && p.kind === "remote") {
-    box.textContent = `Waiting for the other person to approve in their window: ${label(p)}`;
-    box.hidden = false;
+    prompt("Waiting for the other person", `They approve in their own window: ${label(p)}`, "", 0);
     setState("touch", "Waiting for the other person");
   } else {
     box.hidden = true;
     if (p) p.approve();                         // this page: the click that started this is the approval
+  }
+}
+
+// ---------------------------------------------------------------- where the visitor is
+// The six steps with boards. A step that can't be done yet is folded to one line that says what
+// is missing; one that was done in this window is ticked. `did` is only what this window saw.
+const did = { sign: false, btc: false, note: false, rot: false };
+function renderSteps(list, holders, same) {
+  const local = here().length, guest = far?.role === "guest";
+  const needKey = "Create a shared key first (step 2).";
+  const steps = {
+    1: { done: local >= 2 },
+    2: { lock: !holders.length && local < 2 ? "Add a board first (step 1): a key needs 2 or 3 parties." : guest && !holders.length ? "A key is made where all its parties are: not from this window." : "", done: same },
+    3: { lock: holders.length < 2 ? needKey : "", done: did.sign },
+    4: { lock: same ? "" : needKey, done: did.btc },
+    5: { lock: same ? "" : needKey, done: did.note },
+    6: { lock: same ? "" : needKey, done: did.rot },
+  };
+  for (const [n, st] of Object.entries(steps)) {
+    const box = $(`s${n}`), tab = document.querySelector(`#stepbar a[data-step="${n}"]`);
+    const state = st.lock ? "locked" : st.done ? "done" : "ready";
+    box.classList.toggle("locked", !!st.lock);
+    const msg = box.querySelector(".lockmsg");
+    if (msg) msg.textContent = st.lock ?? "";
+    tab.className = state;
+    tab.title = st.lock || (st.done ? "Done" : "Ready");
   }
 }
 
@@ -505,6 +552,8 @@ function render() {
   $("b-add").disabled = busy || !navigator.hid;
   $("b-refresh").disabled = busy;
   $("b-demo").disabled = busy;
+  renderSteps(list, holders, same);
+  if (far) $("remote-box").open = true;
   renderFar();
   renderBitcoin().catch(e => log(`bitcoin: ${e.message}`));
   renderRotate().catch(e => log(`new key: ${e.message}`));
@@ -604,6 +653,7 @@ async function signMessage() {
     if (viaFar) { flowSet(3, "done"); flowSet(4, ok ? "done" : "fail"); }
     out("sign-out", `Signed by ${label(pair[0])} and ${label(pair[1])}.\nMessage: ${text}\nPublic key (x-only): ${hex(xonly)}\nSignature: ${hex(signature)}\nChecked by this page with separate arithmetic: ${ok ? "VALID" : "NOT VALID"}`, ok ? "good" : "bad");
     log(`signature ${hex(signature)} ${ok ? "valid" : "NOT VALID"}`);
+    did.sign ||= ok;
   } catch (e) { if (viaFar) flowFail(e.message); out("sign-out", `Not signed: ${e.message}`, "bad"); throw e; }
 }
 
@@ -1083,6 +1133,7 @@ async function sendBitcoin() {
     link.href = `${API()}/tx/${id}`; link.target = "_blank"; link.rel = "noopener";
     box.append(el("span", "good", `Accepted by the Bitcoin ${$("net").value} network.\nSigned by ${label(pair[0])} and ${label(pair[1])}.\nTransaction: `), link);
     log(`bitcoin ${$("net").value} transaction ${id}`);
+    did.btc = true;
   } catch (e) { if (viaFar) flowFail(e.message); out("btc-out", `Not sent: ${e.message}`, "bad"); throw e; }
 }
 
@@ -1092,6 +1143,7 @@ async function sendBitcoin() {
 // Every step asks each board's owner. Nothing here needs the old key to leave the boards.
 const MOVE_MOST = 8;                            // coins moved in one transaction: each needs a touch per board
 let rot = null;                                 // { key, check, q, address } of the next key the parties here agree on
+const rotDid = { key: "", tested: false, moved: false };   // what this window saw done with that next key
 
 // The next key of the parties here, if they agree on one. A party that already changed holds it as
 // its key in use: that is a change half done, and it can be finished.
@@ -1120,6 +1172,14 @@ async function renderRotate() {
   else if (n?.half) { state.className = "bad"; state.textContent = `The change is half done: ${n.waiting.map(label).join(" and ")} still ${n.waiting.length > 1 ? "have" : "has"} to change (step D).`; }
   else state.textContent = n ? "A next key is stored beside the key in use. Nothing has changed yet." : "";
   const can = !busy && far?.role !== "guest" && !old.length && holders.length === list.length && list.length >= 2 && list.length <= 3;
+  if (rotDid.key !== (rot?.key ?? "")) Object.assign(rotDid, { key: rot?.key ?? "", tested: false, moved: false });
+  const marks = { a: !!rot, b: rotDid.tested, c: rotDid.moved, d: false };
+  const now = Object.keys(marks).find(k => !marks[k]);
+  for (const [k, done] of Object.entries(marks)) {
+    const li = $(`rot-${k}`);
+    li.classList.toggle("done", done);
+    li.classList.toggle("now", can && k === now);
+  }
   $("b-rot-new").disabled = !can || !!n?.half;
   $("b-rot-test").disabled = !can || !rot || !!n?.half;
   $("b-rot-move").disabled = !can || !rot || !btc || !!n?.half;
@@ -1155,6 +1215,7 @@ async function rotTest() {
     if (!ok || other) throw new Error("the signature is not one of the next key");
     out("rot-out", `The next key signs. Signed by ${label(pair[0])} and ${label(pair[1])} with their shares of it.\nSignature: ${hex(signature)}\nChecked by this page with separate arithmetic: VALID for the next key, and not for the key in use.`, "good");
     log(`next key test signature ${hex(signature)} valid`);
+    rotDid.tested = true;
   } catch (e) { out("rot-out", `The test did not pass: ${e.message}`, "bad"); throw e; }
 }
 
@@ -1200,6 +1261,7 @@ async function rotMove() {
     link.href = `${API()}/tx/${id}`; link.target = "_blank"; link.rel = "noopener";
     box.append(el("span", "good", `Accepted by the Bitcoin ${net} network: ${total - fee} satoshi now belong to the next key's address.\nSigned by ${label(pair[0])} and ${label(pair[1])} with the key in use.${left ? `\n${left} more coin${left > 1 ? "s are" : " is"} still at the old address: run this step again.` : ""}\nTransaction: `), link);
     log(`bitcoin ${net}: moved ${total - fee} satoshi to the next key, transaction ${id}`);
+    rotDid.moved = !left;
   } catch (e) { out("rot-out", `Not moved: ${e.message}`, "bad"); throw e; }
 }
 
@@ -1218,6 +1280,7 @@ async function rotUse() {
     for (const p of n.waiting) { await useNext(p, turn); done.push(label(p)); }
     out("rot-out", `The new key is in use. Each party erased its share of the old key.\nPublic key ${n.key}\nSetup check ${n.check}`, "good");
     log(`changed to key ${n.key}`);
+    did.rot = true;
   } catch (e) {
     out("rot-out", `${done.length ? `Changed: ${done.join(", ")}. Then it stopped` : "Nothing was changed"}: ${e.message}${done.length ? "\nThe others still hold both keys. Run this step again to finish." : ""}`, "bad");
     throw e;
@@ -1255,14 +1318,16 @@ async function postNote() {
     link.href = where; link.target = "_blank"; link.rel = "noopener";
     box.append(el("span", "good", `Posted. Signed by ${label(pair[0])} and ${label(pair[1])}; taken by ${took.filter(r => r.ok).map(r => r.url.replace("wss://", "")).join(" and ")}.\nNote id ${hex(id)}\nRead it: `), link);
     log(`nostr note ${hex(id)} posted as ${bech32("npub", account)}`);
+    did.note = true;
   } catch (e) { if (viaFar) flowFail(e.message); out("nostr-out", `Not posted: ${e.message}`, "bad"); throw e; }
 }
 
 async function runDemo() {
-  const lines = [];
-  const say = line => { lines.push(line); out("demo-out", lines.join("\n")); };
-  try { const r = await demo(say); out("demo-out", lines.join("\n"), r.pass ? "good" : "bad"); }
-  catch (e) { say(`The demo stopped: ${e.message}`); out("demo-out", lines.join("\n"), "bad"); throw e; }
+  const box = $("demo-out");
+  box.textContent = "";
+  const say = line => box.append(el("li", /NOT VALID|NOT HELD|ACCEPTED|SIGNED \(wrong\)|: NO\.|FAILED|stopped/.test(line) ? "no" : "yes", line));
+  try { const r = await demo(say); box.lastChild.className = r.pass ? "yes total" : "no total"; }
+  catch (e) { say(`The demo stopped: ${e.message}`); throw e; }
 }
 
 // ---------------------------------------------------------------- the firmware file check
@@ -1375,7 +1440,7 @@ async function start() {
       const i = boards.findIndex(b => b.device === e.device);
       if (i >= 0) { log(`${boards[i].name} was unplugged`); boards.splice(i, 1); render(); }
     });
-  } else log("this browser has no WebHID: boards need Chrome or Edge on a computer. The demo below works anywhere.");
+  } else log("this browser has no WebHID: boards need Chrome or Edge on a computer. The demo at the top works anywhere.");
   $("b-add").onclick = guard(addBoard);
   $("b-refresh").onclick = guard(async () => {});
   $("b-keygen").onclick = guard(createKey);
@@ -1395,6 +1460,12 @@ async function start() {
   $("b-approve").onclick = guard(approveFar);
   $("b-refuse").onclick = () => refuseFar().then(render);
   $("far-party").onchange = () => { if (far?.role === "guest") hello(); };
+  // A link to a folded part of the page opens it.
+  document.addEventListener("click", e => {
+    const a = e.target.closest?.('a[href^="#"]'), target = a && document.getElementById(a.getAttribute("href").slice(1));
+    const fold = target?.matches("details") ? target : target?.querySelector(":scope > details");
+    if (fold) fold.open = true;
+  });
   await refresh();
   // An invite link opened in a tab that already shows this page only changes the part after "#",
   // which does not load the page again by itself.
