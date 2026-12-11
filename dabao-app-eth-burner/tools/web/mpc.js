@@ -299,11 +299,13 @@ export async function useNext(p, turn = () => {}) {
 }
 
 // ---------------------------------------------------------------- the three-party demo (no boards)
-export async function demo(say = () => {}) {
+// `show` is told each thing as it happens, with its result, for a page that plays it back as scenes.
+export async function demo(say = () => {}, show = () => {}) {
   const parties = [];
   for (const name of ["Party 1", "Party 2", "Party 3"]) parties.push(await PageParty.create(name, null));
   const yes = p => { p?.approve(); };
   const { key, check } = await keygen(parties, yes);
+  show({ scene: 1, kind: "key", key, check });
   say(`Key created. Public key ${key}; all three parties report the same ${check}.`);
   for (const p of parties) await readStatus(p);
   const message = utf8("any two will do");
@@ -313,12 +315,14 @@ export async function demo(say = () => {}) {
     const ok = await bip340Verify(unhex(key).subarray(1), message, signature);
     const changed = await bip340Verify(unhex(key).subarray(1), utf8("any two will do!"), signature);
     results.push(ok && !changed);
+    show({ scene: 2, kind: "pair", a: i, b: j, sig: hex(signature).slice(0, 16), ok, changed });
     say(`${parties[i].name} + ${parties[j].name}: signature ${hex(signature).slice(0, 24)}… ${ok ? "valid" : "NOT VALID"}; for a changed message: ${changed ? "ACCEPTED (wrong)" : "rejected"}.`);
   }
   const q = await taprootOutputKey(unhex(key).subarray(1));
   const forAddress = await sign(parties[0], parties[2], message, yes, true);
   const taprootOk = await bip340Verify(q, message, forAddress) && !(await bip340Verify(unhex(key).subarray(1), message, forAddress));
   results.push(taprootOk);
+  show({ scene: 2, kind: "address", address: p2trAddress(q), ok: taprootOk });
   say(`Bitcoin address of this key: ${p2trAddress(q)}. A signature for it: ${taprootOk ? "valid" : "NOT VALID"}.`);
   // one party alone, and a party that was not asked
   let alone = "refused";
@@ -327,38 +331,45 @@ export async function demo(say = () => {}) {
     await parties[0].ask(request(CMD.PACKAGE, { data: message, parts: [c] }));
     alone = "ACCEPTED (wrong)";
   } catch (e) { /* expected */ }
+  show({ scene: 3, kind: "alone", ok: alone === "refused" });
   say(`One share alone: ${alone}.`);
   let unasked = "refused";
   try { await parties[1].ask(request(CMD.S1, { data: message })); unasked = "SIGNED (wrong)"; } catch (e) { /* expected */ }
+  show({ scene: 3, kind: "unasked", ok: unasked === "refused" });
   say(`A party nobody approved: ${unasked}.`);
   // changing keys: a next key beside the one in use, tried, then put in use
-  const rotated = await demoRotation(parties, key, yes, say);
+  const rotated = await demoRotation(parties, key, yes, say, show);
   results.push(rotated);
   const pass = results.every(Boolean) && alone === "refused" && unasked === "refused";
+  show({ scene: 4, kind: "end", ok: pass });
   say(pass ? "All checks passed." : "A CHECK FAILED.");
   return { pass, key, check, shares: parties.map(p => `${p.share} of ${p.of}`) };
 }
 
 // The three parties change to a new key: true if every check on the way holds.
-async function demoRotation(parties, oldKey, yes, say) {
+async function demoRotation(parties, oldKey, yes, say, show = () => {}) {
   const message = utf8("a new key"), x = k => unhex(k).subarray(1);
   const { key: newKey } = await keygen(parties, yes, true);
   for (const p of parties) await readStatus(p);
   const beside = newKey !== oldKey && parties.every(p => hex(p.key) === oldKey && p.next && hex(p.next.key) === newKey);
+  show({ scene: 4, kind: "next", ok: beside });
   say(`A next key was created beside the one in use: ${beside ? "every party holds both" : "NOT HELD BY ALL"}.`);
   const withOld = await sign(parties[0], parties[1], message, yes);
   const withNew = await sign(parties[1], parties[2], message, yes, false, undefined, true);
   const both = await bip340Verify(x(oldKey), message, withOld) && await bip340Verify(x(newKey), message, withNew)
     && !(await bip340Verify(x(oldKey), message, withNew));
+  show({ scene: 4, kind: "both", ok: both });
   say(`Before the change, each key signs for itself only: ${both ? "yes" : "NO"}.`);
   for (const p of parties) await useNext(p, yes);
   for (const p of parties) await readStatus(p);
   const changed = parties.every(p => hex(p.key) === newKey && !p.next);
   const after = await sign(parties[0], parties[2], message, yes);
   const signs = await bip340Verify(x(newKey), message, after) && !(await bip340Verify(x(oldKey), message, after));
+  show({ scene: 4, kind: "switch", ok: changed && signs });
   say(`After the change the new key is the one in use, and the old shares are erased: ${changed && signs ? "yes" : "NO"}.`);
   let again = "refused";
   try { await useNext(parties[0], yes); again = "ACCEPTED (wrong)"; } catch (e) { /* expected: there is no next key now */ }
+  show({ scene: 4, kind: "again", ok: again === "refused" });
   say(`Changing keys with no next key: ${again}.`);
   return beside && both && changed && signs && again === "refused";
 }
@@ -1322,12 +1333,117 @@ async function postNote() {
   } catch (e) { if (viaFar) flowFail(e.message); out("nostr-out", `Not posted: ${e.message}`, "bad"); throw e; }
 }
 
+// The demo runs in a moment; then the page plays what happened back as four scenes, slowly enough
+// to follow. Every tick and cross on the stage is a result of that run, not a recording.
+const SCENES = [
+  { title: "Make the key", start: "Each party makes a secret piece of its own, and they swap sealed messages. Nobody ever holds the whole key.", end: "Three shares exist. The whole key never did." },
+  { title: "Two sign", start: "Two parties sign a message together. Each uses only its own share.", end: "Any two shares make a valid signature, and it looks like any ordinary one." },
+  { title: "One can't", start: "What if one share is stolen, or a party is asked behind its owner's back?", end: "One share alone can do nothing." },
+  { title: "Change the key", start: "A key that has been in use for long can be replaced. The parties make a next key beside the old one.", end: "A fresh key replaced the old one. Neither was ever in one place." },
+];
+const BAD_LINE = /NOT VALID|NOT HELD|ACCEPTED|SIGNED \(wrong\)|: NO\.|FAILED|stopped/;
+let demoRun = 0;
+
 async function runDemo() {
-  const box = $("demo-out");
-  box.textContent = "";
-  const say = line => box.append(el("li", /NOT VALID|NOT HELD|ACCEPTED|SIGNED \(wrong\)|: NO\.|FAILED|stopped/.test(line) ? "no" : "yes", line));
-  try { const r = await demo(say); box.lastChild.className = r.pass ? "yes total" : "no total"; }
-  catch (e) { say(`The demo stopped: ${e.message}`); throw e; }
+  const events = [], lines = { 1: [], 2: [], 3: [], 4: [] };
+  let scene = 1;
+  try { await demo(line => lines[scene].push(line), ev => { scene = ev.scene; events.push(ev); }); }
+  catch (e) { lines[scene].push(`The demo stopped: ${e.message}`); events.push({ scene, kind: "stopped", ok: false, why: e.message }); playDemo(events, lines); throw e; }
+  playDemo(events, lines);                      // not waited for: the page is free again while it plays
+}
+
+async function playDemo(events, lines) {
+  const run = ++demoRun, sleep = ms => new Promise(r => setTimeout(r, ms));
+  const stage = $("demo-stage"), cast = $("demo-cast"), outcome = $("demo-outcome"), caption = $("demo-caption");
+  const list = $("demo-lines"), next = $("b-demo-next"), auto = $("demo-auto"), tabs = [...$("demo-scenes").children];
+  stage.hidden = false;
+  cast.textContent = "";
+  const actors = [1, 2, 3].map(n => {
+    const a = el("div", "actor"), shares = el("div", "actor-shares");
+    a.append(el("div", "actor-name", `Party ${n}`), shares);
+    a.shares = shares;
+    cast.append(a);
+    return a;
+  });
+  const glow = (...ids) => actors.forEach((a, i) => { a.classList.toggle("glow", ids.includes(i)); a.classList.remove("shake"); });
+  const result = (text, ok) => outcome.append(el("div", ok ? "res yes" : "res no", text));
+  const act = async ev => {
+    if (ev.kind === "key") {
+      for (let i = 0; i < 3; i++) { glow(i); actors[i].shares.append(el("span", `share s${i + 1} pop`, `share ${i + 1}`)); await sleep(700); }
+      glow();
+      result(`One public key for all three: ${ev.key.slice(0, 18)}…`, true);
+      await sleep(700);
+      result(`All three report the same ${ev.check}`, true);
+    } else if (ev.kind === "pair") {
+      glow(ev.a, ev.b);
+      await sleep(800);
+      result(`Party ${ev.a + 1} + Party ${ev.b + 1}: signature ${ev.sig}… ${ev.ok ? "valid" : "NOT VALID"}`, ev.ok);
+      await sleep(900);
+    } else if (ev.kind === "address") {
+      glow();
+      const changed = events.some(e => e.kind === "pair" && e.changed);
+      result(`The same signatures for a changed message: ${changed ? "ACCEPTED (wrong)" : "rejected"}`, !changed);
+      await sleep(900);
+      result(`The key as a Bitcoin address: ${ev.address.slice(0, 20)}… A signature for it: ${ev.ok ? "valid" : "NOT VALID"}`, ev.ok);
+    } else if (ev.kind === "alone" || ev.kind === "unasked") {
+      const who = ev.kind === "alone" ? 0 : 1;
+      glow(who);
+      await sleep(900);
+      actors[who].classList.add("shake");
+      result(ev.kind === "alone" ? `Party 1 tries to sign alone: ${ev.ok ? "refused" : "ACCEPTED (wrong)"}` : `Party 2 is asked without its owner's approval: ${ev.ok ? "refused" : "SIGNED (wrong)"}`, ev.ok);
+      await sleep(1100);
+    } else if (ev.kind === "next") {
+      for (let i = 0; i < 3; i++) { glow(i); actors[i].shares.append(el("span", "share nextchip pop", "next share")); await sleep(700); }
+      glow();
+      result(`A next key is stored beside the key in use: ${ev.ok ? "every party holds both" : "NOT HELD BY ALL"}`, ev.ok);
+    } else if (ev.kind === "both") {
+      await sleep(700);
+      glow(0, 1, 2);
+      result(`Each key signs, and only for itself: ${ev.ok ? "yes" : "NO"}`, ev.ok);
+      await sleep(1000);
+    } else if (ev.kind === "switch") {
+      glow();
+      for (const a of actors) a.shares.firstChild?.classList.add("gone");
+      await sleep(1100);
+      for (const a of actors) { if (a.shares.children.length > 1) a.shares.firstChild.remove(); const chip = a.shares.lastChild; if (chip) { chip.textContent = "new share"; chip.classList.add("inuse"); } }
+      result(`The new key is in use, and the old shares are erased: ${ev.ok ? "yes" : "NO"}`, ev.ok);
+    } else if (ev.kind === "stopped") result(`The demo stopped: ${ev.why}`, false);
+    await sleep(500);
+  };
+  for (let s = 1; s <= 4; s++) {
+    const mine = events.filter(e => e.scene === s), info = SCENES[s - 1];
+    if (!mine.length) break;
+    tabs.forEach((t, i) => { t.className = i < s - 1 ? "done" : i === s - 1 ? "now" : ""; });
+    outcome.textContent = "";
+    glow();
+    caption.className = "stage-caption";
+    caption.textContent = info.start;
+    list.textContent = "";
+    for (const line of lines[s]) list.append(el("li", BAD_LINE.test(line) ? "no" : "yes", line));
+    next.disabled = true;
+    next.textContent = "Playing…";
+    await sleep(900);
+    for (const ev of mine) { await act(ev); if (run !== demoRun) return; }
+    const fine = mine.every(e => e.ok !== false);
+    caption.className = `stage-caption ${fine ? "yes" : "no"}`;
+    caption.textContent = fine ? info.end : "A check failed here. See the details.";
+    tabs[s - 1].className = fine ? "done" : "fail";
+    if (s === 4 || !fine) break;
+    next.disabled = false;
+    next.textContent = `Next: ${SCENES[s].title}`;
+    const since = Date.now();
+    await new Promise(go => {
+      const t = setInterval(() => { if (run !== demoRun || (auto.checked && Date.now() - since > 2200)) { clearInterval(t); go(); } }, 200);
+      next.onclick = () => { clearInterval(t); go(); };
+    });
+    if (run !== demoRun) return;
+  }
+  const end = events.find(e => e.kind === "end");
+  if (end) result(end.ok ? "All checks passed." : "A CHECK FAILED.", end.ok);
+  outcome.lastChild?.classList.add("total");
+  next.disabled = false;
+  next.textContent = "Run it again";
+  next.onclick = () => $("b-demo").click();
 }
 
 // ---------------------------------------------------------------- the firmware file check

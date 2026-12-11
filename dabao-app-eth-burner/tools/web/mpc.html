@@ -37,8 +37,21 @@
     </div>
     <button id="b-demo">Run the three-party demo</button>
     <a class="jump" href="#s1">I have boards: go to step 1</a>
-    <p class="note">The demo needs no boards. Three parties run in this page, with the same code the boards run, and nothing is stored.</p>
-    <ol id="demo-out" class="checks"></ol>
+    <p class="note">The demo needs no boards. Three parties run in this page, with the same code the boards run, and nothing is stored. It runs for real each time, then plays back in four short scenes.</p>
+    <div id="demo-stage" class="stage" hidden>
+      <ol id="demo-scenes" class="scenes"><li>Make the key</li><li>Two sign</li><li>One can't</li><li>Change the key</li></ol>
+      <p id="demo-caption" class="stage-caption"></p>
+      <div id="demo-cast" class="cast"></div>
+      <div id="demo-outcome" class="outcome"></div>
+      <div class="stage-go">
+        <button id="b-demo-next" disabled>Next</button>
+        <label class="note"><input type="checkbox" id="demo-auto"> Play all four by itself</label>
+      </div>
+      <details class="more">
+        <summary>Show the details of this scene</summary>
+        <ol id="demo-lines" class="checks"></ol>
+      </details>
+    </div>
     <p class="note proof">On real boards: <a href="https://mempool.space/testnet4/tx/5496c10e3d38954b2c12cee7f55f0b87a2e1b6a0b14a16d847c86388ec6deec1" target="_blank" rel="noopener">a payment on Bitcoin's Testnet4, signed by two Dabao boards</a>, which moved the coins from an old shared key to a new one.</p>
     <details class="more">
       <summary>More about this</summary>
