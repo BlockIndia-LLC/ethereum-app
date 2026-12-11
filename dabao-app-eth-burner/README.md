@@ -544,7 +544,7 @@ Without boards:
 * A computer that withholds messages can stop a signature. It cannot forge one.
 * The whole thing is new code, not audited. Test networks and test money only.
 
-### Changing to a new key (firmware 0.14.0, not yet proven on two boards)
+### Changing to a new key (firmware 0.14.0)
 
 A key that has held money for a long time can be replaced by a fresh one. Neither key is ever in
 one place. From firmware 0.14.0 a board keeps two shares side by side: the one in use, and a
@@ -573,8 +573,14 @@ What is checked, and what is not:
   the board's code: next key created, both keys sign for themselves only, change, old shares gone.
   The same demo runs from the page's "Run the three-party demo" button.
 * Board Green runs 0.14.0, kept its share through the update, and answers "holds no next share".
-* **Not done:** storing a next key on a real board, the four parts with two boards, and moving
-  real test coins. All parties must be at one computer; a signer in another place can't take part.
+* On two boards and this browser (Dec 11, Board Green with a display and Board Black without,
+  both firmware 0.14.0): a new 2-of-3 key, then parts 1 to 3. The next key was stored beside the
+  key in use and signed a test message. Then Board Green (share 1) and Board Black (share 2)
+  moved a 5,000 satoshi coin on Testnet4 from the key in use
+  (`tb1pmp7txmw8kjnl3wd3awzfc98mec27e454t40gqqnntzru6kty654qxfkwg7`) to the next key's address
+  (`tb1p4rsd85fshk0gheaua5kpn9z0wu0hhzctlxv75chkseu498e7899qfq56ks`), fee 222:
+  [5496c10e…ec6deec1](https://mempool.space/testnet4/tx/5496c10e3d38954b2c12cee7f55f0b87a2e1b6a0b14a16d847c86388ec6deec1).
+* All parties must be at one computer; a signer in another place can't take part.
 
 ### What could come next
 
